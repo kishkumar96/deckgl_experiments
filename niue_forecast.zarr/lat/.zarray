@@ -1,0 +1,14 @@
+{
+    "chunks": [
+        7433
+    ],
+    "compressor": null,
+    "dtype": "<f4",
+    "fill_value": 0.0,
+    "filters": null,
+    "order": "C",
+    "shape": [
+        7433
+    ],
+    "zarr_format": 2
+}

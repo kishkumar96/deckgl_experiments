@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Niue Ocean — 3D Current Visualizer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%235bb8d4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="lib/maplibre-gl.css" />
+  <script src="lib/maplibre-gl.js"></script>
+  <script src="lib/zarr.umd.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden;
+      background: #06090f; font-family: 'Inter', sans-serif; color: #cdd6e4; }
+    #map { position: absolute; inset: 0; }
+    #gl-canvas { position: absolute; inset: 0; pointer-events: none;
+      width: 100%; height: 100%; }
+
+    /* ── HUD ───────────────────────────────────────────────────── */
+    #hud {
+      position: absolute; top: 14px; left: 14px;
+      background: rgba(6,9,20,.78); backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 8px; padding: 10px 14px;
+      font-size: 11px; line-height: 1.7; color: #8fa3be;
+      pointer-events: none; max-width: 230px;
+    }
+    #hud .title { font-size: 13px; font-weight: 600; color: #c4d8f0; margin-bottom: 4px; }
+    #hud .depth-label { color: #5bb8d4; font-weight: 600; }
+    #hud .time-label  { color: #78bdaf; }
+    #hud .particles   { color: #9ab3c8; }
+    #hud .status      { color: #6a8aaa; }
+
+    /* ── Bottom controls ───────────────────────────────────────── */
+    #controls {
+      position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px;
+      background: rgba(6,9,20,.80); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 10px; padding: 10px 18px;
+      pointer-events: all; user-select: none;
+    }
+    #btn-play {
+      width: 32px; height: 32px; border-radius: 50%;
+      border: none; background: rgba(91,184,212,.18);
+      color: #5bb8d4; font-size: 15px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background .15s;
+    }
+    #btn-play:hover { background: rgba(91,184,212,.32); }
+    #time-scrubber {
+      width: 240px; accent-color: #5bb8d4; cursor: pointer;
+    }
+    #time-display { font-size: 11px; color: #78bdaf; min-width: 130px; }
+    #speed-select {
+      background: rgba(30,40,60,.8); border: 1px solid rgba(255,255,255,.12);
+      color: #8fa3be; border-radius: 5px; padding: 3px 6px; font-size: 11px;
+      cursor: pointer;
+    }
+
+    /* ── Depth panel ───────────────────────────────────────────── */
+    #depth-panel {
+      position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      background: rgba(6,9,20,.78); backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 8px; padding: 12px 10px;
+      pointer-events: all;
+    }
+    #depth-panel .dp-label { font-size: 10px; color: #6a8aaa; letter-spacing: .05em; }
+    #depth-slider {
+      writing-mode: vertical-lr; direction: rtl;
+      height: 180px; accent-color: #5bb8d4; cursor: pointer;
+    }
+    #depth-value { font-size: 11px; font-weight: 600; color: #5bb8d4; }
+    .dp-tick { font-size: 9px; color: #4a6888; }
+
+    /* ── Legend ────────────────────────────────────────────────── */
+    #legend {
+      position: absolute; bottom: 70px; right: 16px;
+      background: rgba(6,9,20,.78); backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 8px; padding: 8px 12px; pointer-events: none;
+    }
+    #legend .lg-title { font-size: 10px; color: #6a8aaa; margin-bottom: 5px; }
+    #legend-bar {
+      width: 110px; height: 10px; border-radius: 3px;
+      background: linear-gradient(to right,
+        #14205e, #2468b4, #45a2c4, #80cdc1, #ffffbf, #fead61, #d71928);
+    }
+    .lg-axis { display: flex; justify-content: space-between;
+               font-size: 9px; color: #5a7898; margin-top: 2px; }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+<canvas id="gl-canvas"></canvas>
+
+<div id="hud">
+  <div class="title">Niue Ocean Currents</div>
+  <div>Depth: <span class="hl-depth" id="hud-depth">—</span></div>
+  <div>Time:  <span class="hl-time"  id="hud-time">—</span></div>
+  <div id="hud-extra" style="color:#6a8aaa">Loading …</div>
+</div>
+
+<div id="controls">
+  <button id="btn-play">▶</button>
+  <input  id="time-scrubber" type="range" min="0" max="10000" value="0" step="1"/>
+  <div    id="time-display">—</div>
+  <select id="speed-select">
+    <option value="0.3">0.3×</option>
+    <option value="0.6">0.6×</option>
+    <option value="1" selected>1×</option>
+    <option value="2">2×</option>
+    <option value="4">4×</option>
+  </select>
+</div>
+
+<div id="depth-panel">
+  <div class="dp-label">DEPTH</div>
+  <input id="depth-slider" type="range" min="0" max="0" value="0" step="1"/>
+  <div   id="depth-value">—</div>
+  <div   class="dp-tick">▼ deeper</div>
+</div>
+
+<div id="legend">
+  <div class="lg-title">Speed (m s⁻¹)</div>
+  <div id="legend-bar"></div>
+  <div class="lg-axis"><span>0</span><span>0.5</span><span>1.0</span><span>2+</span></div>
+</div>
+
+<script>
+'use strict';
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Constants
+// ═══════════════════════════════════════════════════════════════════════════════
+const ZARR_URL       = new URL('niue_ocean3d.zarr', window.location.href).href;
+const PARTICLE_RES   = window.innerWidth < 900 ? 96 : 128;
+const LINE_WIDTH     = 2.0;
+const FADE_AMOUNT    = 0.982;
+const DROP_RATE      = 0.003;
+const MAX_AGE_FRAMES = 160;
+const SPEED_FACTOR   = 2000;  // ocean ~0.4 m/s needs 20× more than wind
+const DEBUG_FORCE_VISIBLE = false; // set true to skip all culls & draw fat red squares
+// GRID_W / GRID_H are read from store attrs
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Shader sources
+// ═══════════════════════════════════════════════════════════════════════════════
+const SRC_VERT_QUAD = `#version 300 es
+layout(location=0) in vec2 a_pos;
+out vec2 v_uv;
+void main(){
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}`;
+
+// Fragment UPDATE — bilinear + cubic-temporal particle advection
+// GRID_W / GRID_H / MAX_AGE_FRAMES embedded at runtime via buildUpdateShader()
+function buildUpdateShader(gw, gh) { return `#version 300 es
+precision highp float;
+uniform sampler2D u_particles;
+uniform sampler2D u_vel_m1;   // velocity at t-1
+uniform sampler2D u_vel_0;    // velocity at t+0
+uniform sampler2D u_vel_p1;   // velocity at t+1
+uniform sampler2D u_vel_p2;   // velocity at t+2
+uniform float u_alpha;        // interpolation fraction [0,1] within current step
+uniform float u_rand_seed;
+uniform float u_speed_x;      // (m/s → normalised x) per anim frame
+uniform float u_speed_y;
+uniform float u_drop_rate;
+uniform highp int u_frame;
+out vec4 fragColor;
+
+uint pcg(uint v){
+  v = v * 747796405u + 2891336453u;
+  v = ((v >> ((v >> 28u)+4u))^v)*277803737u;
+  return (v>>22u)^v;
+}
+float rand(vec2 co){
+  uint seed = floatBitsToUint(u_rand_seed);
+  uint h = pcg(floatBitsToUint(co.x) ^ pcg(floatBitsToUint(co.y)^seed));
+  return float(h)*(1./4294967296.);
+}
+
+// Bilinear sample of RG (u,v) from a ${gw}×${gh} velocity texture
+vec2 sampleTex(sampler2D tex, vec2 uv){
+  vec2 sz  = vec2(${gw}.0, ${gh}.0);
+  vec2 px  = uv * sz - 0.5;
+  vec2 fl  = floor(px);
+  vec2 fr  = px - fl;
+  vec2 u00 = clamp((fl + vec2(0.5, 0.5)) / sz, 0.0, 1.0);
+  vec2 u10 = clamp((fl + vec2(1.5, 0.5)) / sz, 0.0, 1.0);
+  vec2 u01 = clamp((fl + vec2(0.5, 1.5)) / sz, 0.0, 1.0);
+  vec2 u11 = clamp((fl + vec2(1.5, 1.5)) / sz, 0.0, 1.0);
+  return mix(
+    mix(texture(tex,u00).rg, texture(tex,u10).rg, fr.x),
+    mix(texture(tex,u01).rg, texture(tex,u11).rg, fr.x), fr.y);
+}
+
+// Catmull-Rom cubic temporal interpolation
+vec2 cubicInterp(vec2 m1, vec2 p0, vec2 p1, vec2 p2, float t){
+  vec2 a = -0.5*m1 + 1.5*p0 - 1.5*p1 + 0.5*p2;
+  vec2 b =      m1 - 2.5*p0 + 2.0*p1 - 0.5*p2;
+  vec2 c = -0.5*m1           + 0.5*p1;
+  return ((a*t+b)*t+c)*t + p0;
+}
+
+vec2 sampleVel(vec2 uv){
+  vec2 m1 = sampleTex(u_vel_m1, uv);
+  vec2 p0 = sampleTex(u_vel_0,  uv);
+  vec2 p1 = sampleTex(u_vel_p1, uv);
+  vec2 p2 = sampleTex(u_vel_p2, uv);
+  return cubicInterp(m1, p0, p1, p2, u_alpha);
+}
+
+// Try to find a spawn point in an active ocean cell
+vec2 pickSpawn(vec2 seed){
+  const float thr = 0.003; // 3 mm/s — catches even sluggish water
+  vec2 c;
+  c = fract(vec2(rand(seed+0.11), rand(seed+0.41))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  c = fract(vec2(rand(seed+0.71), rand(seed+0.91))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  c = fract(vec2(rand(seed+1.31), rand(seed+1.61))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  c = fract(vec2(rand(seed+2.21), rand(seed+2.51))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  c = fract(vec2(rand(seed+3.17), rand(seed+3.83))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  c = fract(vec2(rand(seed+4.07), rand(seed+4.53))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  c = fract(vec2(rand(seed+5.29), rand(seed+5.67))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  c = fract(vec2(rand(seed+6.41), rand(seed+6.93))); if(length(sampleTex(u_vel_0,c))>thr) return c;
+  return c;
+}
+
+void main(){
+  ivec2 texel = ivec2(gl_FragCoord.xy);
+  vec4  raw   = texelFetch(u_particles, texel, 0);
+  vec2  pos   = raw.rg;
+  float age   = raw.b;
+  float spd   = raw.a;   // raw m/s stored in alpha channel
+
+  // 4th-order Runge-Kutta advection
+  vec2 k1 = sampleVel(pos);
+  vec2 k2 = sampleVel(clamp(pos + 0.5*vec2(k1.x*u_speed_x, k1.y*u_speed_y), 0.0, 1.0));
+  vec2 k3 = sampleVel(clamp(pos + 0.5*vec2(k2.x*u_speed_x, k2.y*u_speed_y), 0.0, 1.0));
+  vec2 k4 = sampleVel(clamp(pos +     vec2(k3.x*u_speed_x, k3.y*u_speed_y), 0.0, 1.0));
+  vec2 vel = (k1 + 2.0*k2 + 2.0*k3 + k4) / 6.0;
+  float rawSpeed = length(vel);
+
+  pos += vec2(vel.x * u_speed_x, vel.y * u_speed_y);
+  // tiny diffusion to break grid artefacts
+  vec2 rng = vec2(rand(raw.rg + u_rand_seed + 0.2), rand(raw.rg + u_rand_seed + 0.3));
+  pos += (rng - 0.5) * 0.00006;
+
+  age += 1.0 / float(${MAX_AGE_FRAMES});
+
+  bool onLand = rawSpeed < 0.001 && age > 2.0 / float(${MAX_AGE_FRAMES});
+  bool dead   = age >= 1.0
+             || pos.x < 0.0 || pos.x > 1.0
+             || pos.y < 0.0 || pos.y > 1.0
+             || rand(raw.rg + u_rand_seed + 0.9) < u_drop_rate
+             || onLand;
+
+  if(dead){
+    vec2 j4[4];
+    j4[0]=vec2(0.000,0.000); j4[1]=vec2(0.500,0.333);
+    j4[2]=vec2(0.250,0.667); j4[3]=vec2(0.750,0.111);
+    vec2 jitter = j4[u_frame & 3] * 0.005;
+    pos   = fract(pickSpawn(raw.rg + u_rand_seed + 0.1) + jitter);
+    age   = 0.0;
+    rawSpeed = 0.0;
+  }
+  fragColor = vec4(pos, age, rawSpeed);
+}
+`;}
+
+// Draw vertex shader — same projection as index_zarr.html (to_pixel / pixel_to_ndc)
+// Uses u_particles_prev + u_particles_curr to form screen-space trail segment.
+const SRC_VERT_DRAW = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles_prev;
+uniform sampler2D u_particles_curr;
+uniform float u_particle_res;
+uniform float u_world_size;
+uniform vec2  u_center_merc;
+uniform vec2  u_canvas_size;
+uniform vec2  u_domain_min;
+uniform vec2  u_domain_span;
+uniform float u_line_width;
+uniform float u_speed_range;
+
+out vec3 v_color; out float v_alpha; out float v_cross; out float v_is_arrow;
+
+const float PI = 3.14159265358979;
+
+vec4 fetchPart(sampler2D tex, float idx){
+  float r = u_particle_res;
+  return texelFetch(tex, ivec2(int(mod(idx,r)), int(floor(idx/r))), 0);
+}
+vec2 to_pixel(vec2 posNorm){
+  vec2 lonlat  = posNorm * u_domain_span + u_domain_min;
+  float sinLat = sin(lonlat.y * PI / 180.);
+  float mx     = lonlat.x / 360. + 0.5;
+  float my     = 0.5 - 0.25 * log((1.+sinLat)/(1.-sinLat)) / PI;
+  return (vec2(mx,my) - u_center_merc) * u_world_size + u_canvas_size * 0.5;
+}
+vec2 pixel_to_ndc(vec2 px){
+  return vec2(px.x/u_canvas_size.x*2.-1., 1.-px.y/u_canvas_size.y*2.);
+}
+
+// Ocean current colour ramp — matches export scale (m/s)
+vec3 current_to_color(float s){
+  vec3 c0 = vec3( 20, 30,100)/255.;  // still   — deep indigo
+  vec3 c1 = vec3( 36,104,180)/255.;  // weak    — blue
+  vec3 c2 = vec3( 69,162,196)/255.;  // gentle  — cyan-blue
+  vec3 c3 = vec3(128,205,193)/255.;  // mod     — teal
+  vec3 c4 = vec3(255,255,191)/255.;  // strong  — pale yellow
+  vec3 c5 = vec3(254,174, 97)/255.;  // v.strong — orange
+  vec3 c6 = vec3(215, 25, 28)/255.;  // extreme — red
+  if(s<0.10) return mix(c0,c1,s/0.10);
+  if(s<0.30) return mix(c1,c2,(s-0.10)/0.20);
+  if(s<0.60) return mix(c2,c3,(s-0.30)/0.30);
+  if(s<1.00) return mix(c3,c4,(s-0.60)/0.40);
+  if(s<1.50) return mix(c4,c5,(s-1.00)/0.50);
+  return mix(c5,c6,clamp((s-1.50)/0.50,0.0,1.0));
+}
+
+void main(){
+  float pidx = float(gl_InstanceID);
+  vec4 pCurr = fetchPart(u_particles_curr, pidx);
+  vec4 pPrev = fetchPart(u_particles_prev, pidx);
+  float age   = pCurr.b;
+  float speed = pCurr.a;   // raw m/s
+
+  bool fresh = age < 2.0 / float(` + MAX_AGE_FRAMES + `);
+  if(fresh){
+    gl_Position=vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.; v_is_arrow=0.;
+    return;
+  }
+
+  vec2 px_curr = to_pixel(pCurr.rg);
+  vec2 px_prev = to_pixel(pPrev.rg);
+  vec2 seg     = px_curr - px_prev;
+  float seg_len = length(seg);
+  if(seg_len < 0.3 || seg_len > 120.){
+    gl_Position=vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.; v_is_arrow=0.;
+    return;
+  }
+
+  vec2 along = seg / seg_len;
+  vec2 perp  = vec2(-along.y, along.x);
+  float hw   = u_line_width * 0.5;
+
+  v_color = current_to_color(speed);
+  float t_alpha   = clamp(speed / max(u_speed_range, 0.001), 0.0, 1.0);
+  float arrowFade = smoothstep(2.0, 8.0, seg_len);
+  float local     = float(gl_VertexID);
+
+  // ── Rect body: verts 0-5 ────────────────────────────────────────────────
+  if(local < 6.0){
+    vec2 base; float side;
+    if     (local<0.5){base=px_prev;side=-1.0;}
+    else if(local<1.5){base=px_prev;side= 1.0;}
+    else if(local<2.5){base=px_curr;side= 1.0;}
+    else if(local<3.5){base=px_prev;side=-1.0;}
+    else if(local<4.5){base=px_curr;side= 1.0;}
+    else              {base=px_curr;side=-1.0;}
+    gl_Position = vec4(pixel_to_ndc(base + perp*(hw*side)), 0., 1.);
+    v_alpha     = mix(0.35, 0.95, t_alpha) * (1.0 - age);
+    v_cross     = side;
+    v_is_arrow  = 0.0;
+
+  // ── Arrowhead: verts 6-8 ────────────────────────────────────────────────
+  } else {
+    float aL = u_line_width * 3.5;
+    float aH = u_line_width * 1.6;
+    float aFd= smoothstep(2.0, 10.0, seg_len);
+    float al = local - 6.0;
+    vec2 offset;
+    if     (al<0.5) offset = along * aL;
+    else if(al<1.5) offset = -along * aL * 0.1 + perp * aH;
+    else            offset = -along * aL * 0.1 - perp * aH;
+    gl_Position = vec4(pixel_to_ndc(px_curr + offset), 0., 1.);
+    v_color     = clamp(v_color * 1.2, 0.0, 1.0);
+    v_alpha     = mix(0.55, 1.0, t_alpha) * (1.0 - age * 0.6) * aFd;
+    v_cross     = 0.0;
+    v_is_arrow = 1.0;
+  }
+}
+`.replace('${MAX_AGE_FRAMES}', MAX_AGE_FRAMES);
+
+const SRC_FRAG_DRAW = `#version 300 es
+precision mediump float;
+in vec3 v_color; in float v_alpha; in float v_cross; in float v_is_arrow;
+out vec4 fragColor;
+void main(){
+  float alpha = v_alpha;
+  if(v_is_arrow < 0.5){
+    float fw   = max(fwidth(v_cross), 0.001) * 1.5;
+    float edge = 1.0 - smoothstep(1.0 - fw, 1.0 + fw, abs(v_cross));
+    alpha *= edge;
+  }
+  alpha *= 0.80;
+  if(alpha < 0.005) discard;
+  fragColor = vec4(v_color * alpha, alpha);
+}`;
+
+const SRC_FRAG_COMPOSITE = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail;
+uniform sampler2D u_lines;
+uniform float u_fade;
+in vec2 v_uv;
+out vec4 fragColor;
+void main(){
+  vec4 trail = texture(u_trail, v_uv) * u_fade;
+  vec4 lines = texture(u_lines, v_uv);
+  vec3 rgb = trail.rgb * (1.0 - lines.a) + lines.rgb;
+  float a  = max(trail.a * u_fade, lines.a);
+  fragColor = vec4(rgb, a);
+}`;
+
+const SRC_FRAG_DISPLAY = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail;
+uniform vec2  u_texel;
+uniform float u_aspect;
+uniform float u_vignette_strength;
+uniform float u_bloom_strength;
+in vec2 v_uv;
+out vec4 fragColor;
+void main(){
+  vec4 base  = texture(u_trail, v_uv);
+  vec2 ox    = vec2(u_texel.x * 2.0, 0.0);
+  vec2 oy    = vec2(0.0, u_texel.y * 2.0);
+  vec2 d0    = ox + oy; vec2 d1 = ox - oy;
+  const vec3 thr = vec3(0.44);
+  vec3 b0=max(base.rgb-thr,vec3(0.));
+  vec3 b1=max(texture(u_trail,v_uv+ox ).rgb-thr,vec3(0.));
+  vec3 b2=max(texture(u_trail,v_uv-ox ).rgb-thr,vec3(0.));
+  vec3 b3=max(texture(u_trail,v_uv+oy ).rgb-thr,vec3(0.));
+  vec3 b4=max(texture(u_trail,v_uv-oy ).rgb-thr,vec3(0.));
+  vec3 b5=max(texture(u_trail,v_uv+d0 ).rgb-thr,vec3(0.));
+  vec3 b6=max(texture(u_trail,v_uv-d0 ).rgb-thr,vec3(0.));
+  vec3 b7=max(texture(u_trail,v_uv+d1 ).rgb-thr,vec3(0.));
+  vec3 b8=max(texture(u_trail,v_uv-d1 ).rgb-thr,vec3(0.));
+  vec3 bloom = (b0*0.22 + (b1+b2+b3+b4)*0.14 + (b5+b6+b7+b8)*0.11) * u_bloom_strength;
+  vec2 p  = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+  float v = 1.0 - smoothstep(0.35, 0.95, length(p)) * u_vignette_strength;
+  fragColor = vec4((base.rgb + bloom) * v, base.a);
+}`;
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  WebGL2 setup
+// ═══════════════════════════════════════════════════════════════════════════════
+const canvas = document.getElementById('gl-canvas');
+const gl = canvas.getContext('webgl2', {
+  antialias: false, premultipliedAlpha: true, alpha: true
+});
+if(!gl){ alert('WebGL 2 not available'); throw new Error('no webgl2'); }
+
+const extColorFloat = gl.getExtension('EXT_color_buffer_float');
+const extFloatLin = gl.getExtension('OES_texture_float_linear');
+const particleUseQuantized = !extColorFloat;
+console.log(
+  `[ocean3d] EXT_color_buffer_float=${!!extColorFloat} ` +
+  `float_linear=${!!extFloatLin} quantized_particles=${particleUseQuantized}`
+);
+
+// ── GL helpers ────────────────────────────────────────────────────────────────
+function compile(src, type){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function linkProgram(vert, frag){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(vert, gl.VERTEX_SHADER));
+  gl.attachShader(p, compile(frag, gl.FRAGMENT_SHADER));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p, gl.LINK_STATUS))
+    throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+const _uniCache = new WeakMap();
+function uni(p, name){
+  let c = _uniCache.get(p); if(!c){ c=new Map(); _uniCache.set(p,c); }
+  let l = c.get(name); if(l===undefined){ l=gl.getUniformLocation(p,name); c.set(name,l); }
+  return l;
+}
+function makeTexture(w, h, ifmt, fmt, type, data, filter=gl.NEAREST){
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return tex;
+}
+function makeFBO(tex){
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return fbo;
+}
+function bindTex(unit, tex){
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+}
+
+// ── Full-screen quad VAO ──────────────────────────────────────────────────────
+const quadVAO = gl.createVertexArray();
+gl.bindVertexArray(quadVAO);
+const qbuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, qbuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+// drawVAO — needs at least 9 vertices per-instance (rect=6 + arrow=3).
+// The draw shader uses gl_VertexID/gl_InstanceID exclusively, so we just
+// supply a buffer large enough to satisfy the attribute-bounds check.
+const drawDummyBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, drawDummyBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(9 * 2), gl.STATIC_DRAW); // 9 verts * xy
+const drawVAO = gl.createVertexArray();
+gl.bindVertexArray(drawVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, drawDummyBuf);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Zarr store & state
+// ═══════════════════════════════════════════════════════════════════════════════
+let _zarrU = null, _zarrV = null;
+let storeAttrs = null;
+
+// Per-depth velocity textures: velTextures[t_idx] = RG32F WebGL texture
+// Holds the 4 timestep textures for the currently displayed depth.
+const VEL_NTEX   = 4;
+let velTextures  = new Array(VEL_NTEX).fill(null);
+let GRID_W = 512, GRID_H = 512;
+
+// Programmes (compiled after config known)
+let updateProg = null, drawProg = null, compositeProg = null, displayProg = null;
+
+// Particle textures (double-buffer)
+let W = 0, H = 0;
+let particleTex = [null, null], particleFBO = [null, null];
+let trailTex    = [null, null], trailFBO    = [null, null];
+let linesTex    = null,         linesFBO    = null;
+let curr        = 0;
+let trailCurr   = 0;  // independent trail double-buffer index
+
+// Playback
+let fracTime  = 0;
+let isPlaying = true;
+let playSpeed = 1.0;
+let lastMs    = performance.now();
+let frameCount = 0;
+
+let speedX = 0, speedY = 0;
+let speedRange = 0.8;  // m/s normalisation for colour ramp (adjust to data max)
+
+function setExtra(msg){ document.getElementById('hud-extra').textContent = msg; }
+function hudLog(msg)  { setExtra(msg); console.log('[ocean3d]', msg); }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Zarr loading
+// ═══════════════════════════════════════════════════════════════════════════════
+async function initZarr(){
+  hudLog('Opening zarr store …');
+  const store = new zarr.HTTPStore(ZARR_URL, { fetchOptions: { cache: 'force-cache' } });
+  const root  = await zarr.openGroup(store, '', 'r');
+  storeAttrs  = await root.attrs.asObject();
+  _zarrU = await zarr.openArray({ store, path: 'u', mode: 'r' });
+  _zarrV = await zarr.openArray({ store, path: 'v', mode: 'r' });
+  setExtra(`${storeAttrs.n_times}t × ${storeAttrs.n_depths}z loaded`);
+}
+
+// Fetch one [t, z] slice for u and v, return interleaved RG Float32Array
+async function fetchVelSlice(t, z){
+  const [ur, vr] = await Promise.all([
+    _zarrU.get([t, z, null, null]),
+    _zarrV.get([t, z, null, null]),
+  ]);
+  // zarr.js 0.5.x may return a NestedArray; flatten to a typed Float32Array
+  function flatten(arr){
+    if(!arr) return new Float32Array(GRID_W * GRID_H);
+    // Case A: already a TypedArray
+    if(ArrayBuffer.isView(arr) && !(arr instanceof DataView)) return new Float32Array(arr.buffer, arr.byteOffset, arr.byteLength / 4);
+    // Case B: NestedArray with flat .data
+    if(arr.data){
+      const d = arr.data;
+      if(ArrayBuffer.isView(d) && !(d instanceof DataView)) return new Float32Array(d.buffer, d.byteOffset, d.byteLength / 4);
+      // Case C: .data is itself nested — flatten recursively
+      const flat = new Float32Array(GRID_W * GRID_H);
+      let k = 0;
+      const fill = (x) => { if(Array.isArray(x)||ArrayBuffer.isView(x)){ for(let i=0;i<x.length;i++) fill(x[i]); } else flat[k++] = x; };
+      fill(d);
+      return flat;
+    }
+    // Case D: plain JS array
+    const flat = new Float32Array(GRID_W * GRID_H);
+    let k = 0;
+    const fill = (x) => { if(Array.isArray(x)||ArrayBuffer.isView(x)){ for(let i=0;i<x.length;i++) fill(x[i]); } else flat[k++] = x; };
+    fill(arr);
+    return flat;
+  }
+  const uArr = flatten(ur);
+  const vArr = flatten(vr);
+  console.log(`[ocean3d] fetchVelSlice t=${t} z=${z}: u[100]=${uArr[100]?.toFixed(4)} v[100]=${vArr[100]?.toFixed(4)} u.len=${uArr.length}`);
+  const n  = GRID_W * GRID_H;
+  const rg = new Float32Array(n * 2);
+  for(let i = 0; i < n; i++){
+    rg[i*2]   = Number.isFinite(uArr[i]) ? uArr[i] : 0.0;
+    rg[i*2+1] = Number.isFinite(vArr[i]) ? vArr[i] : 0.0;
+  }
+  return rg;
+}
+
+async function loadDepthTextures(z_idx){
+  setExtra(`Loading depth ${z_idx} …`);
+  const n = storeAttrs.n_times;
+  velTextures.forEach(t => { if(t) gl.deleteTexture(t); });
+  velTextures = new Array(VEL_NTEX).fill(null);
+  const filter = extFloatLin ? gl.LINEAR : gl.NEAREST;
+  for(let t = 0; t < Math.min(n, VEL_NTEX); t++){
+    const rg = await fetchVelSlice(t, z_idx);
+    velTextures[t] = makeTexture(GRID_W, GRID_H, gl.RG32F, gl.RG, gl.FLOAT, rg, filter);
+    setExtra(`  t=${t}/${n-1}`);
+  }
+  for(let t = n; t < VEL_NTEX; t++) velTextures[t] = velTextures[n-1];
+  setExtra('Depth ready');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Particle system initialisation
+// ═══════════════════════════════════════════════════════════════════════════════
+function initParticles(){
+  const n = PARTICLE_RES * PARTICLE_RES;
+  const ifmt = particleUseQuantized ? gl.RGBA8 : gl.RGBA32F;
+  const typ  = particleUseQuantized ? gl.UNSIGNED_BYTE : gl.FLOAT;
+  const data = particleUseQuantized ? new Uint8Array(n * 4) : new Float32Array(n * 4);
+  for (let i = 0; i < n; i++){
+    const x = Math.random();
+    const y = Math.random();
+    const a = Math.random();
+    if (particleUseQuantized) {
+      data[i*4]   = Math.floor(x * 255);  // x
+      data[i*4+1] = Math.floor(y * 255);  // y
+      data[i*4+2] = Math.floor(a * 255);  // age
+      data[i*4+3] = 0;                    // speed
+    } else {
+      data[i*4]   = x;
+      data[i*4+1] = y;
+      data[i*4+2] = a;
+      data[i*4+3] = 0.0;
+    }
+  }
+  for(let k = 0; k < 2; k++){
+    if(particleTex[k]) gl.deleteTexture(particleTex[k]);
+    if(particleFBO[k]) gl.deleteFramebuffer(particleFBO[k]);
+    particleTex[k] = makeTexture(PARTICLE_RES, PARTICLE_RES, ifmt, gl.RGBA, typ, data);
+    particleFBO[k] = makeFBO(particleTex[k]);
+  }
+}
+
+function initTrail(){
+  for(let k = 0; k < 2; k++){
+    if(trailTex[k]) gl.deleteTexture(trailTex[k]);
+    if(trailFBO[k]) gl.deleteFramebuffer(trailFBO[k]);
+    trailTex[k] = makeTexture(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.LINEAR);
+    trailFBO[k] = makeFBO(trailTex[k]);
+  }
+  if(linesTex) gl.deleteTexture(linesTex);
+  if(linesFBO) gl.deleteFramebuffer(linesFBO);
+  linesTex = makeTexture(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  linesFBO = makeFBO(linesTex);
+  // Clear
+  for(let k=0;k<2;k++){
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[k]);
+    gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  trailCurr = 0;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Render passes
+// ═══════════════════════════════════════════════════════════════════════════════
+function passUpdate(alpha, stepIdx){
+  const n = storeAttrs.n_times;
+  const t0 = ((stepIdx % n) + n) % n;
+  const m1 = ((t0-1)+n)%n, p1=(t0+1)%n, p2=(t0+2)%n;
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, particleFBO[1-curr]);
+  gl.viewport(0,0,PARTICLE_RES,PARTICLE_RES);
+  gl.useProgram(updateProg);
+  bindTex(0, particleTex[curr]);          gl.uniform1i(uni(updateProg,'u_particles'),0);
+  bindTex(1, velTextures[m1]||velTextures[0]); gl.uniform1i(uni(updateProg,'u_vel_m1'),1);
+  bindTex(2, velTextures[t0]||velTextures[0]); gl.uniform1i(uni(updateProg,'u_vel_0'), 2);
+  bindTex(3, velTextures[p1]||velTextures[0]); gl.uniform1i(uni(updateProg,'u_vel_p1'),3);
+  bindTex(4, velTextures[p2]||velTextures[0]); gl.uniform1i(uni(updateProg,'u_vel_p2'),4);
+  gl.uniform1f(uni(updateProg,'u_alpha'),     alpha);
+  gl.uniform1f(uni(updateProg,'u_rand_seed'), Math.random());
+  gl.uniform1f(uni(updateProg,'u_speed_x'),   speedX);
+  gl.uniform1f(uni(updateProg,'u_speed_y'),   speedY);
+  gl.uniform1f(uni(updateProg,'u_drop_rate'), DROP_RATE);
+  gl.uniform1i(uni(updateProg,'u_frame'),     frameCount);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.bindVertexArray(null);
+  curr = 1 - curr;  // flip: curr → new state, 1-curr → previous state
+}
+
+function passDraw(){
+  if(!drawProg){
+    console.error('[ocean3d] drawProg is null — draw shader failed to compile/link');
+    return;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, linesFBO);
+  gl.viewport(0,0,W,H);
+  gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  gl.useProgram(drawProg);
+  // After passUpdate, curr = new; 1-curr = previous step
+  bindTex(0, particleTex[1-curr]); gl.uniform1i(uni(drawProg,'u_particles_prev'),0);
+  bindTex(1, particleTex[curr]);   gl.uniform1i(uni(drawProg,'u_particles_curr'),1);
+  gl.uniform1f(uni(drawProg,'u_particle_res'), PARTICLE_RES);
+  gl.uniform1f(uni(drawProg,'u_world_size'),   mapState.worldSize);
+  gl.uniform2f(uni(drawProg,'u_center_merc'),  mapState.cx, mapState.cy);
+  gl.uniform2f(uni(drawProg,'u_canvas_size'),  W, H);
+  gl.uniform2f(uni(drawProg,'u_domain_min'),   storeAttrs.lon_min, storeAttrs.lat_min);
+  gl.uniform2f(uni(drawProg,'u_domain_span'),
+    storeAttrs.lon_max-storeAttrs.lon_min, storeAttrs.lat_max-storeAttrs.lat_min);
+  gl.uniform1f(uni(drawProg,'u_line_width'),   LINE_WIDTH*(window.devicePixelRatio||1));
+  gl.uniform1f(uni(drawProg,'u_speed_range'),  speedRange);
+
+  gl.bindVertexArray(drawVAO);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,9,PARTICLE_RES*PARTICLE_RES);
+  gl.bindVertexArray(null);
+  gl.disable(gl.BLEND);
+}
+
+function passComposite(){
+  // Read old trail, blend with new lines, write to other trail buffer
+  gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[1-trailCurr]);
+  gl.viewport(0,0,W,H);
+  gl.useProgram(compositeProg);
+  bindTex(0, trailTex[trailCurr]);  gl.uniform1i(uni(compositeProg,'u_trail'),0);
+  bindTex(1, linesTex);             gl.uniform1i(uni(compositeProg,'u_lines'),1);
+  gl.uniform1f(uni(compositeProg,'u_fade'), FADE_AMOUNT);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.bindVertexArray(null);
+  trailCurr = 1 - trailCurr; // new trail is now at trailCurr
+}
+
+function passDisplay(){
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0,0,W,H);
+  gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(displayProg);
+  bindTex(0, trailTex[trailCurr]); gl.uniform1i(uni(displayProg,'u_trail'),0);
+  gl.uniform2f(uni(displayProg,'u_texel'),    1/W, 1/H);
+  gl.uniform1f(uni(displayProg,'u_aspect'),   W/H);
+  gl.uniform1f(uni(displayProg,'u_vignette_strength'), 0.18);
+  gl.uniform1f(uni(displayProg,'u_bloom_strength'),    0.42);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.bindVertexArray(null);
+  gl.disable(gl.BLEND);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Render loop
+// ═══════════════════════════════════════════════════════════════════════════════
+let mapState = { worldSize:1, cx:0.5, cy:0.5 };
+let mapReady  = false;
+let _dbgFrames = 0;  // total frames that passed the guard
+
+// Fallback: if map never fires 'load' (offline / CDN blocked), start anyway
+setTimeout(() => {
+  if(!mapReady){
+    mapReady = true;
+    if(map && map.transform) updateMapState();
+    console.warn('[ocean3d] map load timeout — forcing mapReady=true');
+  }
+}, 5000);
+
+function renderLoop(now){
+  requestAnimationFrame(renderLoop);
+  if(!mapReady || !storeAttrs || !velTextures[0] || !updateProg){
+    // Show what is blocking
+    if(frameCount % 120 === 0){
+      const why = !mapReady ? 'waiting:map' : !storeAttrs ? 'waiting:zarr' :
+                  !velTextures[0] ? 'waiting:vel' : 'waiting:prog';
+      setExtra(why);
+      console.log('[ocean3d] renderLoop blocked —', why,
+        { mapReady, hasAttrs:!!storeAttrs, vel0:!!velTextures[0], hasProg:!!updateProg });
+    }
+    frameCount++;
+    return;
+  }
+
+  const dt = Math.min((now - lastMs) / 1000, 0.1);
+  lastMs = now;
+
+  const n = storeAttrs.n_times;
+  if(isPlaying && n > 1){
+    fracTime += dt * playSpeed;
+    if(fracTime >= n) fracTime -= n;
+    document.getElementById('time-scrubber').value = Math.round(fracTime / n * 10000);
+  }
+
+  const stepIdx = Math.floor(fracTime) % n;
+  const alpha   = fracTime - Math.floor(fracTime);
+
+  passUpdate(alpha, stepIdx);
+  passDraw();
+  passComposite();
+  passDisplay();
+  frameCount++; _dbgFrames++;
+
+  // ── Pipeline readback diagnostics (frame 1, 60, 300) ──────────────────────
+  if(_dbgFrames === 1 || _dbgFrames === 60 || _dbgFrames % 300 === 0){
+    const err = gl.getError();
+    if(err) console.error('[ocean3d] WebGL error:', '0x'+err.toString(16));
+
+    // 1) Check particleTex[curr] for valid positions coming out of passUpdate
+    const pBuf = new Float32Array(4 * 16); // read 4×4 patch from top-left
+    gl.bindFramebuffer(gl.FRAMEBUFFER, particleFBO[curr]);
+    const rbStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    if(rbStatus === gl.FRAMEBUFFER_COMPLETE){
+      gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.FLOAT, pBuf);
+      const re = gl.getError();
+      if(re) console.warn('[ocean3d] particleFBO readPixels error:', '0x'+re.toString(16));
+      else console.log(`[ocean3d] frame=${_dbgFrames} particleTex[0] (posX,posY,age,spd):`,
+        `(${pBuf[0].toFixed(3)},${pBuf[1].toFixed(3)},${pBuf[2].toFixed(3)},${pBuf[3].toFixed(3)})`);
+    } else {
+      console.warn('[ocean3d] particleFBO not complete, status=0x'+rbStatus.toString(16));
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    // 2) Sample linesFBO at 9 spots across the canvas to see if passDraw wrote anything
+    gl.bindFramebuffer(gl.FRAMEBUFFER, linesFBO);
+    let lineMax = 0;
+    const spots = [[0.2,0.2],[0.5,0.5],[0.8,0.8],[0.3,0.5],[0.5,0.3],[0.7,0.5],
+                   [0.35,0.58],[0.33,0.55],[0.36,0.57]]; // last 3 ~ Niue posNorm
+    for(const [nx,ny] of spots){
+      const linePix = new Uint8Array(4);
+      gl.readPixels(Math.round(nx*W), Math.round(ny*H), 1,1, gl.RGBA, gl.UNSIGNED_BYTE, linePix);
+      if(linePix[3] > lineMax) lineMax = linePix[3];
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    console.log(`[ocean3d] linesFBO max-alpha across 9 spots: ${lineMax}  (0=nothing drawn)`);
+
+    // 3) trailTex alpha at screen centre
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[trailCurr]);
+    const tPix = new Uint8Array(4);
+    gl.readPixels(W>>1, H>>1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, tPix);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    console.log(`[ocean3d] trailTex centre: rgba=(${tPix[0]},${tPix[1]},${tPix[2]},${tPix[3]})`);
+
+    console.log('[ocean3d] mapState:',
+      `worldSize=${mapState.worldSize.toFixed(0)} cx=${mapState.cx.toFixed(4)} cy=${mapState.cy.toFixed(4)}`);
+    console.log('[ocean3d] W×H=', W, '×', H, '  PARTICLE_RES=', PARTICLE_RES,
+      '  speedX=', speedX.toExponential(3), 'speedY=', speedY.toExponential(3));
+  }
+
+  const times = storeAttrs.times || [];
+  const lbl = times[stepIdx] ? times[stepIdx].replace('T',' ').replace('Z','') : `T=${stepIdx}`;
+  document.getElementById('hud-time').textContent    = lbl;
+  document.getElementById('time-display').textContent = lbl;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Resize
+// ═══════════════════════════════════════════════════════════════════════════════
+function resize(){
+  const dpr = window.devicePixelRatio || 1;
+  W = Math.round(window.innerWidth  * dpr);
+  H = Math.round(window.innerHeight * dpr);
+  canvas.width  = W;
+  canvas.height = H;
+  if(trailFBO[0]) initTrail();  // only re-init if already created
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  MapLibre setup + projection helpers
+// ═══════════════════════════════════════════════════════════════════════════════
+const map = new maplibregl.Map({
+  container: 'map',
+  style: {
+    version: 8,
+    sources: {
+      'carto-dark': {
+        type: 'raster',
+        tiles: ['https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        attribution: '© CartoDB © OSM'
+      }
+    },
+    layers: [{ id: 'carto', type: 'raster', source: 'carto-dark', minzoom: 0, maxzoom: 22 }]
+  },
+  center: [-169.92, -19.05],   // Niue
+  zoom: 9.5,
+  maxZoom: 14,
+  minZoom: 6,
+  antialias: false,
+});
+
+function updateMapState(){
+  const tr  = map.transform;
+  const dpr = window.devicePixelRatio || 1;
+  const PI  = Math.PI;
+  // Compute map centre in Mercator [0,1] units
+  const sinLat = Math.sin(tr.center.lat * PI / 180);
+  const cx = tr.center.lng / 360 + 0.5;
+  const cy = 0.5 - 0.25 * Math.log((1+sinLat)/(1-sinLat)) / PI;
+  mapState = { worldSize: tr.worldSize * dpr, cx, cy };
+}
+
+map.on('load',    () => { mapReady = true; updateMapState(); });
+map.on('move',    updateMapState);
+map.on('resize',  () => { resize(); updateMapState(); });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Startup
+// ═══════════════════════════════════════════════════════════════════════════════
+async function main(){
+  resize();
+
+  // Open zarr store first
+  await initZarr();
+
+  const a    = storeAttrs;
+  GRID_W     = a.grid_w  || 512;
+  GRID_H     = a.grid_h  || 512;
+
+  // Compile shaders (GRID_W/GRID_H now known)
+  updateProg    = linkProgram(SRC_VERT_QUAD, buildUpdateShader(GRID_W, GRID_H));
+  drawProg      = linkProgram(SRC_VERT_DRAW, SRC_FRAG_DRAW);
+  compositeProg = linkProgram(SRC_VERT_QUAD, SRC_FRAG_COMPOSITE);
+  displayProg   = linkProgram(SRC_VERT_QUAD, SRC_FRAG_DISPLAY);
+  setExtra('Shaders compiled');
+
+  // Speed X/Y: convert 1 m/s → normalised-pos step per anim frame
+  const lonSpanDeg   = a.lon_max - a.lon_min;
+  const latSpanDeg   = a.lat_max - a.lat_min;
+  const latCenterRad = ((a.lat_min + a.lat_max) / 2) * Math.PI / 180;
+  const lonSpanM     = lonSpanDeg * Math.cos(latCenterRad) * 111320;
+  const latSpanM     = latSpanDeg * 110540;
+  speedX = SPEED_FACTOR / lonSpanM;
+  speedY = SPEED_FACTOR / latSpanM;
+  console.log(`[ocean3d] domain ${lonSpanM.toFixed(0)} × ${latSpanM.toFixed(0)} m`);
+
+  // Depth slider
+  const nd = a.n_depths || 1;
+  const zl = a.z_levels || [];
+  const ds = document.getElementById('depth-slider');
+  ds.max   = nd - 1; ds.value = 0;
+  document.getElementById('depth-value').textContent = formatDepth(zl, 0);
+  document.getElementById('hud-depth').textContent   = formatDepth(zl, 0);
+  setExtra(
+    `${(PARTICLE_RES*PARTICLE_RES/1000).toFixed(0)}k particles` +
+    (particleUseQuantized ? ' (RGBA8 fallback)' : '')
+  );
+
+  await loadDepthTextures(0);
+  initParticles();
+  initTrail();
+
+  requestAnimationFrame(renderLoop);
+  setExtra('Running');
+}
+
+function formatDepth(z_levels, idx){
+  if(!z_levels || !z_levels.length) return `Level ${idx}`;
+  const z = z_levels[idx];
+  return z < 0 ? `${Math.abs(z).toFixed(0)} m depth` : `${z.toFixed(0)} m`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  UI event handlers
+// ═══════════════════════════════════════════════════════════════════════════════
+document.getElementById('btn-play').addEventListener('click', () => {
+  isPlaying = !isPlaying;
+  document.getElementById('btn-play').textContent = isPlaying ? '⏸' : '▶';
+});
+
+document.getElementById('time-scrubber').addEventListener('input', e => {
+  isPlaying = false;
+  document.getElementById('btn-play').textContent = '▶';
+  const n  = storeAttrs ? storeAttrs.n_times : 1;
+  fracTime = (parseInt(e.target.value) / 10000) * n;
+});
+
+document.getElementById('speed-select').addEventListener('change', e => {
+  playSpeed = parseFloat(e.target.value);
+});
+
+document.getElementById('depth-slider').addEventListener('input', async e => {
+  const idx = parseInt(e.target.value);
+  const zl  = storeAttrs ? storeAttrs.z_levels : [];
+  document.getElementById('depth-value').textContent = formatDepth(zl, idx);
+  document.getElementById('hud-depth').textContent   = formatDepth(zl, idx);
+  await loadDepthTextures(idx);
+  initParticles();  // respawn in new velocity field
+});
+
+window.addEventListener('resize', () => { resize(); updateMapState(); });
+
+// Kick off
+main().catch(e => { console.error(e); setExtra('Error: ' + e.message); });
+</script>
+</body>
+</html>

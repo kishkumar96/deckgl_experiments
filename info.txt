@@ -1,0 +1,128 @@
+Driver: netCDF/Network Common Data Format
+Files: /mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc
+Size is 512, 512
+Metadata:
+  NC_GLOBAL#acknowledgements=N/A
+  NC_GLOBAL#comment=This work was funded under the 'Enhancing Climate Information and Knowledge Services for resilience in the 5 island countries of the Pacific Ocean' programme (CIS-Pac5). CIS-Pac5 is a USD49.9 million programme led by the United Nations Environment Programme (UNEP) and funded by the Green Climate Fund (GCF), to establish integrated climate and ocean information systems and multi-hazard early warning systems in Cook Islands, Niue, Palau, Republic of Marshall Islands and Tuvalu.
+  NC_GLOBAL#Conventions=CF-1.12, UGRID-1.0
+  NC_GLOBAL#creator_email=moritzw@spc.int
+  NC_GLOBAL#creator_name=Moritz Wandres
+  NC_GLOBAL#date_created=2026-02-28T06:38:33Z
+  NC_GLOBAL#date_modified=
+  NC_GLOBAL#geospatial_lat_max=-18.50205
+  NC_GLOBAL#geospatial_lat_min=-19.50016
+  NC_GLOBAL#geospatial_lat_units=degrees_north
+  NC_GLOBAL#geospatial_lon_max=-168.99381
+  NC_GLOBAL#geospatial_lon_min=-170.49759
+  NC_GLOBAL#geospatial_lon_units=degrees_east
+  NC_GLOBAL#geospatial_vertical_max=5301.311
+  NC_GLOBAL#geospatial_vertical_min=1
+  NC_GLOBAL#geospatial_vertical_positive=down
+  NC_GLOBAL#geospatial_vertical_units=metres
+  NC_GLOBAL#history=2026-02-28T06:38:33Z - File creation
+  NC_GLOBAL#institution=Pacific Community (SPC) - Geoscience, Energy and Maritime Division (GEM) - Ocean Team
+  NC_GLOBAL#keywords=EARTH SCIENCE > OCEANS > OCEAN WAVES > SIGNIFICANT WAVE HEIGHT
+EARTH SCIENCE > OCEANS > OCEAN WAVES > WAVE DIRECTION
+EARTH SCIENCE > OCEANS > OCEAN WAVES > WAVE PERIOD
+EARTH SCIENCE SERVICES > ENVIRONMENTAL ADVISORIES > MARINE ADVISORIES > MARINE WEATHER/FORECAST
+  NC_GLOBAL#keywords_vocabulary=Gloabl Change Master Directory (GCMD)
+  NC_GLOBAL#license=N/A
+  NC_GLOBAL#netcdf_version=NETCDF4_CLASSIC
+  NC_GLOBAL#publisher_email=oceanexperts@spc.int
+  NC_GLOBAL#publisher_name=GSD Ocean and Tide Experts
+  NC_GLOBAL#publisher_url=https://gem.spc.int/
+  NC_GLOBAL#references=N/A
+  NC_GLOBAL#source=SWAN (Simulation of Waves in Near Shore Areas) - version 41.51
+  NC_GLOBAL#summary=7 days Wave forecast running on an unstructured mesh. The model is forced with wind fields and 2d wave spectra from NOAA's global forecasting system https://nomads.ncep.noaa.gov
+  NC_GLOBAL#time_coverage_end=2026-03-07T12:00:00Z
+  NC_GLOBAL#time_coverage_resolution=PT3600S
+  NC_GLOBAL#time_coverage_start=2026-02-27T00:00:00Z
+  NC_GLOBAL#title=Niue Wave Forecast
+  NC_GLOBAL#update_interval=void
+Subdatasets:
+  SUBDATASET_1_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":hs
+  SUBDATASET_1_DESC=[205x7433] sea_surface_swell_wave_significant_height (64-bit floating-point)
+  SUBDATASET_2_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":u10
+  SUBDATASET_2_DESC=[205x7433] eastward_wind (64-bit floating-point)
+  SUBDATASET_3_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":v10
+  SUBDATASET_3_DESC=[205x7433] northward_wind (64-bit floating-point)
+  SUBDATASET_4_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":Period
+  SUBDATASET_4_DESC=[205x7433] Period (64-bit floating-point)
+  SUBDATASET_5_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":transp_x
+  SUBDATASET_5_DESC=[205x7433] x_axis_ocean_wave_energy_transport_across_unit_distance (64-bit floating-point)
+  SUBDATASET_6_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":transp_y
+  SUBDATASET_6_DESC=[205x7433] y_axis_ocean_wave_energy_transport_across_unit_distance (64-bit floating-point)
+  SUBDATASET_7_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":Hswell
+  SUBDATASET_7_DESC=[205x7433] Hswell (64-bit floating-point)
+  SUBDATASET_8_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":Tm01
+  SUBDATASET_8_DESC=[205x7433] Tm01 (64-bit floating-point)
+  SUBDATASET_9_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tm02
+  SUBDATASET_9_DESC=[205x7433] sea_surface_wave_mean_period_from_variance_spectral_density_second_frequency_moment (64-bit floating-point)
+  SUBDATASET_10_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tpeak
+  SUBDATASET_10_DESC=[205x7433] sea_surface_wave_period_at_variance_spectral_density_maximum (64-bit floating-point)
+  SUBDATASET_11_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirm
+  SUBDATASET_11_DESC=[205x7433] sea_surface_wave_from_direction (64-bit floating-point)
+  SUBDATASET_12_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirp
+  SUBDATASET_12_DESC=[205x7433] sea_surface_wave_from_direction_at_variance_spectral_density_maximum (64-bit floating-point)
+  SUBDATASET_13_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":fspr
+  SUBDATASET_13_DESC=[205x7433] sea_surface_wave_variance_spectral_density_normalized_width (64-bit floating-point)
+  SUBDATASET_14_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dspr
+  SUBDATASET_14_DESC=[205x7433] sea_surface_wave_directional_spread_at_variance_spectral_density_maximum (64-bit floating-point)
+  SUBDATASET_15_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":Wlen
+  SUBDATASET_15_DESC=[205x7433] Wlen (64-bit floating-point)
+  SUBDATASET_16_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":hs_p1
+  SUBDATASET_16_DESC=[205x7433] sea_surface_wave_significant_height_hp_partition_1 (64-bit floating-point)
+  SUBDATASET_17_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":hs_p2
+  SUBDATASET_17_DESC=[205x7433] sea_surface_wave_significant_height_hp_partition_2 (64-bit floating-point)
+  SUBDATASET_18_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":hs_p3
+  SUBDATASET_18_DESC=[205x7433] sea_surface_wave_significant_height_hp_partition_3 (64-bit floating-point)
+  SUBDATASET_19_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":hs_p4
+  SUBDATASET_19_DESC=[205x7433] sea_surface_wave_significant_height_hp_partition_4 (64-bit floating-point)
+  SUBDATASET_20_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":hs_p5
+  SUBDATASET_20_DESC=[205x7433] sea_surface_wave_significant_height_hp_partition_5 (64-bit floating-point)
+  SUBDATASET_21_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":hs_p6
+  SUBDATASET_21_DESC=[205x7433] sea_surface_wave_significant_height_hp_partition_6 (64-bit floating-point)
+  SUBDATASET_22_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tp_p1
+  SUBDATASET_22_DESC=[205x7433] sea_surface_wave_period_at_variance_spectral_density_maximum_hp_partition_1 (64-bit floating-point)
+  SUBDATASET_23_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tp_p2
+  SUBDATASET_23_DESC=[205x7433] sea_surface_wave_period_at_variance_spectral_density_maximum_hp_partition_2 (64-bit floating-point)
+  SUBDATASET_24_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tp_p3
+  SUBDATASET_24_DESC=[205x7433] sea_surface_wave_period_at_variance_spectral_density_maximum_hp_partition_3 (64-bit floating-point)
+  SUBDATASET_25_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tp_p4
+  SUBDATASET_25_DESC=[205x7433] sea_surface_wave_period_at_variance_spectral_density_maximum_hp_partition_4 (64-bit floating-point)
+  SUBDATASET_26_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tp_p5
+  SUBDATASET_26_DESC=[205x7433] sea_surface_wave_period_at_variance_spectral_density_maximum_hp_partition_5 (64-bit floating-point)
+  SUBDATASET_27_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":tp_p6
+  SUBDATASET_27_DESC=[205x7433] sea_surface_wave_period_at_variance_spectral_density_maximum_hp_partition_6 (64-bit floating-point)
+  SUBDATASET_28_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirp_p1
+  SUBDATASET_28_DESC=[205x7433] sea_surface_wave_from_direction_at_variance_spectral_density_maximum_hp_partition_1 (64-bit floating-point)
+  SUBDATASET_29_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirp_p2
+  SUBDATASET_29_DESC=[205x7433] sea_surface_wave_from_direction_at_variance_spectral_density_maximum_hp_partition_2 (64-bit floating-point)
+  SUBDATASET_30_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirp_p3
+  SUBDATASET_30_DESC=[205x7433] sea_surface_wave_from_direction_at_variance_spectral_density_maximum_hp_partition_3 (64-bit floating-point)
+  SUBDATASET_31_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirp_p4
+  SUBDATASET_31_DESC=[205x7433] sea_surface_wave_from_direction_at_variance_spectral_density_maximum_hp_partition_4 (64-bit floating-point)
+  SUBDATASET_32_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirp_p5
+  SUBDATASET_32_DESC=[205x7433] sea_surface_wave_from_direction_at_variance_spectral_density_maximum_hp_partition_5 (64-bit floating-point)
+  SUBDATASET_33_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dirp_p6
+  SUBDATASET_33_DESC=[205x7433] sea_surface_wave_from_direction_at_variance_spectral_density_maximum_hp_partition_6 (64-bit floating-point)
+  SUBDATASET_34_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dspr_p1
+  SUBDATASET_34_DESC=[205x7433] sea_surface_wave_directional_spread_at_variance_spectral_density_maximum_hp_partition_1 (64-bit floating-point)
+  SUBDATASET_35_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dspr_p2
+  SUBDATASET_35_DESC=[205x7433] sea_surface_wave_directional_spread_at_variance_spectral_density_maximum_hp_partition_2 (64-bit floating-point)
+  SUBDATASET_36_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dspr_p3
+  SUBDATASET_36_DESC=[205x7433] sea_surface_wave_directional_spread_at_variance_spectral_density_maximum_hp_partition_3 (64-bit floating-point)
+  SUBDATASET_37_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dspr_p4
+  SUBDATASET_37_DESC=[205x7433] sea_surface_wave_directional_spread_at_variance_spectral_density_maximum_hp_partition_4 (64-bit floating-point)
+  SUBDATASET_38_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dspr_p5
+  SUBDATASET_38_DESC=[205x7433] sea_surface_wave_directional_spread_at_variance_spectral_density_maximum_hp_partition_5 (64-bit floating-point)
+  SUBDATASET_39_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":dspr_p6
+  SUBDATASET_39_DESC=[205x7433] sea_surface_wave_directional_spread_at_variance_spectral_density_maximum_hp_partition_6 (64-bit floating-point)
+  SUBDATASET_40_NAME=NETCDF:"/mnt/c/Users/kishank/Downloads/ForecastNiue_latest.nc":mesh_face_node
+  SUBDATASET_40_DESC=[13706x3] mesh_face_node (32-bit integer)
+Corner Coordinates:
+Upper Left  (    0.0,    0.0)
+Lower Left  (    0.0,  512.0)
+Upper Right (  512.0,    0.0)
+Lower Right (  512.0,  512.0)
+Center      (  256.0,  256.0)

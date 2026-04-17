@@ -1,0 +1,2022 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Niue GPU Wind &amp; Wave</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- Inline favicon — SVG must be percent-encoded inside the href attribute
+       so the HTML parser does not mistake the literal < as a new tag. -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%234a90d9'/%3E%3C/svg%3E" />
+
+  <!-- MapLibre primary CDN + fallback CDN -->
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+
+  <style>
+    html, body { margin:0; height:100%; background:#0f1117; }
+    #map { position:absolute; inset:0; }
+    #gl-canvas { position:absolute; inset:0; pointer-events:none; }
+    .hud {
+      position:absolute; left:12px; top:12px;
+      background:rgba(0,0,0,0.55);
+      color:#fff; padding:10px 12px; border-radius:12px;
+      font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      font-size:13px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 10px 24px rgba(0,0,0,0.25);
+    }
+    #field-toggle {
+      position:absolute; right:12px; top:12px;
+      display:flex; gap:4px;
+      font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      font-size:13px;
+    }
+    #field-toggle button {
+      padding:7px 14px; border:none; border-radius:10px; cursor:pointer;
+      background:rgba(30,30,30,0.65); color:#fff; transition:background 0.15s;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 10px 24px rgba(0,0,0,0.25);
+    }
+    #field-toggle button.active { background:rgba(255,255,255,0.25); font-weight:700; }
+    #field-toggle button:hover:not(.active) { background:rgba(255,255,255,0.1); }
+    #camera-toggle {
+      position:absolute; right:12px; top:56px;
+      font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      font-size:13px;
+    }
+    #camera-toggle button {
+      padding:7px 14px; border:none; border-radius:10px; cursor:pointer;
+      background:rgba(30,30,30,0.65); color:#fff; transition:background 0.15s;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 10px 24px rgba(0,0,0,0.25);
+    }
+    #camera-toggle button.active { background:rgba(255,255,255,0.25); font-weight:700; }
+    /* ── Time panel ── */
+    #time-panel {
+      position:absolute; left:50%; transform:translateX(-50%); bottom:12px;
+      background:rgba(0,0,0,0.60); color:#fff;
+      padding:8px 16px; border-radius:12px;
+      font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      font-size:13px; display:flex; align-items:center; gap:10px;
+      min-width:360px; user-select:none;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 10px 24px rgba(0,0,0,0.25);
+    }
+    @media (max-width: 520px){
+      #time-panel{ min-width: 92vw; }
+      #time-label{ display:none; }
+    }
+    #time-panel button {
+      background:rgba(255,255,255,0.15); color:#fff; border:none;
+      border-radius:8px; padding:4px 11px; cursor:pointer; font-size:16px;
+      line-height:1.2;
+    }
+    #time-panel button:hover { background:rgba(255,255,255,0.28); }
+    #time-slider { flex:1; cursor:pointer; accent-color:#4a90d9; }
+    #time-label { min-width:160px; font-size:11px; text-align:right; opacity:0.9; white-space:nowrap; }
+    #time-step  { font-size:10px; opacity:0.6; min-width:44px; text-align:left; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="gl-canvas"></canvas>
+  <div class="hud" id="hud">Loading dataset…</div>
+
+  <!-- Wind / Wave toggle -->
+  <div id="field-toggle">
+    <button id="btn-wind" class="active">Wind</button>
+    <button id="btn-wave">Wave Energy</button>
+  </div>
+
+  <!-- FPS Counter -->
+  <div class="hud" id="fps-counter" style="top:60px;left:12px;font-family:monospace;font-size:12px;">
+    FPS: <span id="fps-value">--</span> | Particles: <span id="particle-count">--</span>
+  </div>
+
+  <!-- Time animation panel -->
+  <div id="time-panel">
+    <button id="btn-playpause" title="Play/Pause">▶</button>
+    <button id="btn-speed" title="Playback speed">×1</button>
+    <input id="time-slider" type="range" min="0" max="204" value="0" step="1">
+    <span id="time-step">t 0/204</span>
+    <span id="time-label">Loading…</span>
+  </div>
+
+  <!-- Wind Speed Legend -->
+  <div class="hud" id="legend-container" style="top:auto;bottom:80px;left:12px;width:250px;">
+    <div style="margin-bottom:8px;font-weight:600;display:flex;justify-content:space-between;">
+      <span id="legend-title">Wind Speed</span><span id="legend-unit">m/s</span>
+    </div>
+    <div id="gradient-bar" style="height:12px;border-radius:6px;margin-bottom:4px;"></div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;opacity:0.8;">
+      <span id="legend-l0">0</span><span id="legend-l1">5</span><span id="legend-l2">10</span><span id="legend-l3">15</span><span id="legend-l4">25</span><span id="legend-l5">35+</span>
+    </div>
+  </div>
+
+  <div id="camera-toggle">
+    <button id="btn-guided">Guided: Off</button>
+  </div>
+
+<script>
+/* ============================================================
+   GPU WIND PARTICLE SYSTEM — WebGL2 + MapLibre GL
+   Architecture mirroring Windy / earth.nullschool.net:
+     1. Scattered JSON  →  256×256 regular wind grid  →  RGBA16F texture
+     2. Particle state stored in 256×256 RGBA32F texture (65 536 particles)
+     3. Each frame:  update physics on GPU  →  draw GL_LINES  →  fade+composite trail
+   CPU load: near-zero.  GPU load: trivial (< 1 ms per frame on any iGPU).
+   ============================================================ */
+
+// ─── Diagnostic HUD log (accumulates lines so nothing is overwritten) ─────────
+const hud = document.getElementById('hud');
+const _logs = [];
+function hudLog(msg, isError = false) {
+  console[isError ? 'error' : 'log']('[hudLog]', msg);
+  _logs.push((isError ? '⚠ ' : '✓ ') + msg);
+  hud.innerHTML = _logs.slice(-6).join('<br>');  // show last 6 lines
+}
+
+// Catch any uncaught JS error and display it prominently
+window.onerror = (msg, src, line) => {
+  hudLog(`JS error at line ${line}: ${msg}`, true);
+};
+window.addEventListener('unhandledrejection', e => {
+  hudLog(`Unhandled promise rejection: ${e.reason}`, true);
+});
+
+hudLog('Script started');
+// ─── Map ────────────────────────────────────────────────────────────────────
+// CartoDB Dark Matter — free, no API key, 4 subdomain servers, HiDPI tiles.
+// Dark near-black ocean + muted grey land labels make every part of the
+// blue→cyan→yellow→orange→red particle ramp pop without any colour clash.
+if (!window.maplibregl || !window.maplibregl.Map) {
+  hudLog('MapLibre failed to load from CDN (blocked/offline). Disable blocking or host MapLibre locally.', true);
+  throw new Error('maplibregl is not available');
+}
+const map = new window.maplibregl.Map({
+  container: "map",
+  style: {
+    version: 8,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    sources: {
+      carto_dark: {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+          'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+          'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+          'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>'
+      }
+    },
+    layers: [{ id:'carto_dark', type:'raster', source:'carto_dark', minzoom:0, maxzoom:19 }]
+  },
+  center: [-169.8, -19.0],
+  zoom: 8
+});
+
+// ─── WebGL2 setup ────────────────────────────────────────────────────────────
+const canvas = document.getElementById('gl-canvas');
+const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true });
+
+if (!gl) {
+  hudLog('WebGL2 not supported – try Chrome/Edge/Firefox 63+', true);
+  throw new Error('WebGL2 unavailable');
+}
+hudLog('WebGL2 context OK');
+// Need this to render-to-float/half-float FBOs.
+// Tier 1: EXT_color_buffer_float  → RGBA32F + RGBA16F renderable (desktop/Chrome/FF)
+// Tier 2: EXT_color_buffer_half_float → RGBA16F renderable only (common on mobile WebGL2)
+// Tier 3: neither → RGBA16F upload still works on most drivers; FBO status checked at runtime.
+const extFloat     = gl.getExtension('EXT_color_buffer_float');
+const extHalfFloat = extFloat ? null : gl.getExtension('EXT_color_buffer_half_float');
+const canRenderFloat = !!(extFloat || extHalfFloat);
+const extFloatLin  = gl.getExtension('OES_texture_float_linear');     // LINEAR filter on float textures
+if (!canRenderFloat) hudLog('⚠ No float-renderable FBO extension — particle textures may be degraded', true);
+hudLog(`Extensions: color_buffer_float=${!!extFloat} half_float=${!!extHalfFloat} float_linear=${!!extFloatLin}`);
+
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+// Adaptive initial resolution: 128×128 on small/low-density screens, 256×256 otherwise.
+// PARTICLE_RES is declared as `let` so the LOD system can lower/raise it at runtime
+// without recompiling shaders (all shaders reference it via uniforms or viewport).
+const _physW0 = window.innerWidth * (window.devicePixelRatio || 1);
+let   PARTICLE_RES = _physW0 < 900 ? 128 : 256;    // mutable — LOD adjusts this
+const QUANTIZE_MAX_SPEED = 50.0;                    // m/s ceiling for RGBA8 speed encoding
+const WIND_RES     = 256;                        // 256×256 wind grid
+const SPEED_FACTOR = 150;                        // visual realtime multiplier (150 = ~2.5min of movement per animation second)
+const FADE_AMOUNT  = 0.982;                      // trail fade at BASE_SIM_FPS — raised from 0.97 so trails carry over
+                                                 // across step boundaries (0.982^120 ≈ 11% vs 0.97^120 ≈ 2.5%)
+const DROP_RATE    = 0.003;                      // random respawn probability per frame
+const MAX_AGE_FRAMES = 160;                      // lifetime in frames
+const LINE_WIDTH          = 2.0;                 // particle streak width in CSS pixels
+const WAVE_SPEED_SCALE    = 35.0;                // nominal m/s injected for normalised wave direction
+const STEP_DURATION_SEC   = 5.0;                 // real seconds per model hour
+const PLAYBACK_SPEEDS     = [1, 2, 5];           // UI cycle: ×1, ×2, ×5
+const BASE_SIM_FPS        = 60.0;                // normalisation baseline for dt-scaled simulation
+                                                 //   GL_LINES is always 1 px regardless of lineWidth() on most
+                                                 //   drivers, so we render each segment as a pixel-space quad instead.
+// Random-seed management: increment by a small irrational-like step each frame so
+// successive frames sample uncorrelated parts of the GLSL rand() hash, while the
+// modulo keeps the accumulated float well within single-precision range (avoids
+// precision loss that would cause visible banding after long sessions).
+const RAND_SEED_INCREMENT = 0.01;                // per-frame seed advance
+const RAND_SEED_MODULO    = 1000;               // wrap threshold — large enough to prevent short-period repetition
+
+// ─── LOD: dynamic particle resolution based on zoom level + measured FPS ─────
+function desiredParticleRes(){
+  // Smaller screen or no WebGL float support → always reduce load
+  const physW = window.innerWidth * (window.devicePixelRatio || 1);
+  if (physW < 900 || particleUseQuantized) return 128;
+  // Use recent FPS average: if sustained < 28 fps, drop to half resolution
+  const fps = fpsTimes.length >= 20
+    ? fpsTimes.reduce((a, b) => a + b, 0) / fpsTimes.length
+    : 60.0;
+  if (fps < 28) return 128;
+  // At very high zoom the visible domain shrinks — fewer particles needed for density
+  const zoom = map ? map.getZoom() : 8;
+  if (zoom > 10.5) return 128;
+  return 256;
+}
+
+let _lastLodCheckMs = 0;
+function maybeUpdateLOD(nowMs){
+  if (nowMs - _lastLodCheckMs < 3000) return;  // re-evaluate at most every 3 s
+  _lastLodCheckMs = nowMs;
+  const desired = desiredParticleRes();
+  if (desired !== PARTICLE_RES) setParticleRes(desired);
+}
+
+function setParticleRes(newRes){
+  if (newRes === PARTICLE_RES) return;
+  PARTICLE_RES = newRes;
+  destroyParticleTextures();
+  initParticleTextures();
+  clearTrailNext = true;
+  document.getElementById('particle-count').textContent = PARTICLE_RES * PARTICLE_RES;
+  hudLog(`LOD → ${PARTICLE_RES}×${PARTICLE_RES} (${(PARTICLE_RES * PARTICLE_RES / 1000).toFixed(0)}k particles)`);
+}
+
+// ─── Shader sources ──────────────────────────────────────────────────────────
+// Full-screen quad vertex shader (shared by update / composite / display passes)
+const SRC_VERT_QUAD = `#version 300 es
+layout(location = 0) in vec2 a_pos;
+out vec2 v_uv;
+void main(){
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}`;
+
+// ── UPDATE PASS: advance all particles one frame on the GPU ──────────────────
+const SRC_FRAG_UPDATE = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles;   // RGBA32F: (lon_n, lat_n, age, speed)
+uniform sampler2D u_wind_m1;     // RG32F: field at time T_{k-1}
+uniform sampler2D u_wind_0;      // RG32F: field at time T_k
+uniform sampler2D u_wind_p1;     // RG32F: field at time T_{k+1}
+uniform sampler2D u_wind_p2;     // RG32F: field at time T_{k+2}
+uniform float u_alpha;           // temporal blend 0→1 between T_k and T_{k+1}
+uniform float u_rand_seed;
+uniform float u_speed_x;         // = SPEED_FACTOR / (metersPerDegLon * lonSpan)
+uniform float u_speed_y;         // = SPEED_FACTOR / (metersPerDegLat * latSpan)
+uniform float u_drop_rate;
+uniform float u_dt_scale;
+uniform float u_normalize_vel;        // 1.0 = normalise direction (wave mode), 0.0 = raw magnitude
+uniform float u_wave_speed_scale;     // nominal speed applied to normalised wave direction (tune independently)
+uniform float u_speed_decode;         // 1.0 = float tex, QUANTIZE_MAX_SPEED = RGBA8 (speed stored /max)
+uniform highp int u_frame;            // frame counter mod 4 — selects column of Halton TAA jitter table
+out vec4 fragColor;
+
+// PCG hash — low correlation, no sin() cost, full 32-bit avalanche.
+// Substantially better than fract(sin(...)) for particle simulations.
+uint pcg(uint v){
+  v = v * 747796405u + 2891336453u;
+  v = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
+  return (v >> 22u) ^ v;
+}
+float rand(vec2 co){
+  uint seed = floatBitsToUint(u_rand_seed);
+  uint h = pcg(floatBitsToUint(co.x) ^ pcg(floatBitsToUint(co.y) ^ seed));
+  return float(h) * (1.0 / 4294967296.0);
+}
+
+// Bilinear sample of a single RG32F wind texture.
+vec2 sampleTex(sampler2D tex, vec2 uv){
+  vec2 texSize  = vec2(${WIND_RES}.0);
+  vec2 px       = uv * texSize - 0.5;
+  vec2 fl       = floor(px);
+  vec2 fr       = px - fl;
+  vec2 uv00 = clamp((fl + vec2(0.5, 0.5)) / texSize, 0.0, 1.0);
+  vec2 uv10 = clamp((fl + vec2(1.5, 0.5)) / texSize, 0.0, 1.0);
+  vec2 uv01 = clamp((fl + vec2(0.5, 1.5)) / texSize, 0.0, 1.0);
+  vec2 uv11 = clamp((fl + vec2(1.5, 1.5)) / texSize, 0.0, 1.0);
+  return mix(
+    mix(texture(tex,uv00).rg, texture(tex,uv10).rg, fr.x),
+    mix(texture(tex,uv01).rg, texture(tex,uv11).rg, fr.x), fr.y);
+}
+
+vec2 cubicInterp(vec2 m1, vec2 p0, vec2 p1, vec2 p2, float t){
+  vec2 a = -0.5*m1 + 1.5*p0 - 1.5*p1 + 0.5*p2;
+  vec2 b = m1 - 2.5*p0 + 2.0*p1 - 0.5*p2;
+  vec2 c = -0.5*m1 + 0.5*p1;
+  vec2 d = p0;
+  return ((a*t + b)*t + c)*t + d;
+}
+
+// Cubic temporal interpolation across 4 timesteps. This removes linear
+// interpolation "hinges" at step boundaries when flow accelerates/turns.
+vec2 sampleWind(vec2 uv){
+  vec2 m1 = sampleTex(u_wind_m1, uv);
+  vec2 p0 = sampleTex(u_wind_0,  uv);
+  vec2 p1 = sampleTex(u_wind_p1, uv);
+  vec2 p2 = sampleTex(u_wind_p2, uv);
+  return cubicInterp(m1, p0, p1, p2, u_alpha);
+}
+
+// Respawn sampler: prefer locations with non-zero local flow so particles don't
+// repeatedly reappear in dead/sparse fringe texels.
+vec2 pickSpawn(vec2 seed){
+  vec2 c0 = fract(vec2(rand(seed + 0.11), rand(seed + 0.41)));
+  if (length(sampleTex(u_wind_0, c0)) > 0.002) return c0;
+  vec2 c1 = fract(vec2(rand(seed + 0.71), rand(seed + 0.91)));
+  if (length(sampleTex(u_wind_0, c1)) > 0.002) return c1;
+  vec2 c2 = fract(vec2(rand(seed + 1.31), rand(seed + 1.61)));
+  if (length(sampleTex(u_wind_0, c2)) > 0.002) return c2;
+  vec2 c3 = fract(vec2(rand(seed + 2.21), rand(seed + 2.51)));
+  return c3;
+}
+
+void main(){
+  ivec2 texel = ivec2(gl_FragCoord.xy);
+  vec4  raw   = texelFetch(u_particles, texel, 0);
+  // Decode quantized storage when RGBA8 FBO fallback is active.
+  // In float mode u_speed_decode == 1.0 so this is a no-op.
+  vec4  state = vec4(raw.rg, raw.b, raw.a * u_speed_decode);
+  vec2  pos   = state.rg;                     // normalized 0-1 in domain
+  float age   = state.b;
+
+  // ── RK4 integration: four velocity samples for a weighted average ──────────
+  // RK4 halves per-step error vs. RK2 in high-curvature flow regions
+  // (storm eyes, vortices) without increasing texture memory usage.
+  vec2 k1 = sampleWind(pos);
+  vec2 k2 = sampleWind(clamp(pos + 0.5 * vec2(k1.x * u_speed_x, k1.y * u_speed_y), 0.0, 1.0));
+  vec2 k3 = sampleWind(clamp(pos + 0.5 * vec2(k2.x * u_speed_x, k2.y * u_speed_y), 0.0, 1.0));
+  vec2 k4 = sampleWind(clamp(pos +       vec2(k3.x * u_speed_x, k3.y * u_speed_y), 0.0, 1.0));
+  vec2 v_rk4 = (k1 + 2.0*k2 + 2.0*k3 + k4) / 6.0;
+
+  float rawSpeed = length(v_rk4);
+  // In wave mode normalise direction so slow transport has visible motion regardless
+  // of its absolute magnitude.  u_wave_speed_scale is a tunable JS constant so wind
+  // and wave "visual velocities" can be set independently.
+  vec2 vel = (u_normalize_vel > 0.5 && rawSpeed > 1e-6)
+               ? v_rk4 / rawSpeed * u_wave_speed_scale
+               : v_rk4;
+  float speed = rawSpeed;  // store raw magnitude for colour ramp regardless of mode
+
+  pos += vec2(vel.x * u_speed_x, vel.y * u_speed_y);
+  // Subpixel dither — breaks up banding on calm / uniform fields
+  vec2 uv_seed = state.rg + u_rand_seed;
+  pos += (vec2(rand(uv_seed + 0.2), rand(uv_seed + 0.3)) - 0.5) * 0.00005;
+
+  age += (1.0 / float(${MAX_AGE_FRAMES})) * u_dt_scale;
+
+  float r = rand(uv_seed);
+
+  // "Stranded on land" death: the land mask sets wind texels to (0,0), so any
+  // particle with near-zero speed after a few grace frames is over land and
+  // should re-spawn immediately rather than waste a slot for MAX_AGE_FRAMES.
+  bool onLand = (rawSpeed < 0.001) && (age > 4.0 / float(${MAX_AGE_FRAMES}));
+
+  bool dead = age  >= 1.0
+           || pos.x < 0.0 || pos.x > 1.0
+           || pos.y < 0.0 || pos.y > 1.0
+           || r     < u_drop_rate
+           || onLand;
+
+  if (dead){
+    // Halton(2, 3) 2×2 TAA jitter on birth position — reduces aliasing when many
+    // particles spawn in the same grid cell on the same frame.
+    // First 4 values: base-2=(0, 0.5, 0.25, 0.75), base-3=(0, 0.333, 0.667, 0.111).
+    vec2 jitter4[4];
+    jitter4[0] = vec2(0.000, 0.000);
+    jitter4[1] = vec2(0.500, 0.333);
+    jitter4[2] = vec2(0.250, 0.667);
+    jitter4[3] = vec2(0.750, 0.111);
+    vec2 jitter = jitter4[u_frame & 3] * 0.005;  // 0.5 % of domain span
+    pos   = fract(pickSpawn(uv_seed + 0.1) + jitter);
+    age   = 0.0;   // MUST be 0 so the draw shader's fresh-check hides the teleport streak
+    speed = 0.0;
+  }
+  // Re-encode speed so it fits in the storage format:
+  //   float mode  (u_speed_decode == 1.0)  → stored as-is
+  //   RGBA8 mode  (u_speed_decode == max)  → normalised to [0, 1]
+  fragColor = vec4(pos, age, speed / u_speed_decode);
+}`;
+
+// ── DRAW PASS: render each particle as a thick screen-space quad (2 triangles)
+//              + a small arrowhead triangle at the head, for direction cues.
+//   Each particle now uses 9 gl_VertexIDs:
+//     0-5  → rectangle body  (2 CCW triangles)
+//     6-8  → arrowhead tip   (1 filled triangle at px_curr, points along motion)
+const SRC_VERT_DRAW = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles_prev;
+uniform sampler2D u_particles_curr;
+uniform float u_particle_res;          // e.g. 256.0
+// Mercator projection uniforms (updated every frame)
+uniform float u_world_size;            // 512 * 2^zoom (CSS pixels)
+uniform vec2  u_center_merc;           // map center as Mercator [0-1] coords
+uniform vec2  u_canvas_size;           // CSS canvas size
+// Wind domain
+uniform vec2  u_domain_min;            // [lon_min, lat_min]
+uniform vec2  u_domain_span;           // [lon_span, lat_span]
+uniform float u_line_width;            // stroke half-width in CSS pixels
+// 2SD colour stretch: map [mean-2σ … mean+2σ] → [0…1] so the colour ramp
+// focuses on the populated speed range rather than a fixed 0–35 m/s window.
+// Values outside the range are clamped, not clipped, so extreme events
+// still show the saturated end colour.
+uniform float u_speed_lo;              // mean - 2*sigma
+uniform float u_speed_range;           // 4 * sigma  (= hi - lo)
+uniform float u_speed_decode;          // 1.0 = float tex, >1 = RGBA8 quantized (multiply .a to recover m/s)
+uniform float u_is_wave_mode;          // 1.0 = wave ramp, 0.0 = wind ramp
+uniform highp sampler2D u_hs_tex;      // Hs (sig. wave height, m) scalar — used as colour in wave mode
+uniform float u_hs_lo;                 // Hs colour stretch: low end  (mean - 2σ)
+uniform float u_hs_range;              // Hs colour stretch: full range (4σ)
+
+out vec3  v_color;
+out float v_alpha;
+out float v_cross;
+out float v_is_arrow;
+
+const float PI = 3.14159265358979;
+
+// Tuned 7-stop ramp — close to earth.nullschool.net classic + slightly warmer
+// mid-range (more orange earlier) to match current Windy.app feel.
+vec3 speed_to_color(float s){
+  vec3 c0=vec3( 36,104,180)/255.;  // calm       — deep blue
+  vec3 c1=vec3( 69,162,196)/255.;  // light      — cyan-blue
+  vec3 c2=vec3(128,205,193)/255.;  // moderate   — teal-green
+  vec3 c3=vec3(255,255,191)/255.;  // fresh      — pale yellow
+  vec3 c4=vec3(254,174, 97)/255.;  // strong     — orange
+  vec3 c5=vec3(215, 25, 28)/255.;  // gale       — bright red
+  vec3 c6=vec3(140,  0, 38)/255.;  // storm      — deep maroon
+  if(s< 3.) return mix(c0,c1,s/3.);
+  if(s< 6.) return mix(c1,c2,(s-3.)/3.);
+  if(s<12.) return mix(c2,c3,(s-6.)/6.);
+  if(s<18.) return mix(c3,c4,(s-12.)/6.);
+  if(s<30.) return mix(c4,c5,(s-18.)/12.);
+  return mix(c5,c6,clamp((s-30.)/15.,0.,1.));
+}
+
+// Wave transport ramp: cool blue → green → gold.
+// Input t is the normalized 2SD stretch in [0, 1].
+vec3 wave_to_color(float t){
+  // Muted oceanographic SST ramp — inspired by NOAA/AVHRR palette.
+  // Individual RGB channels are kept ≤ 0.74 so they don’t trigger neon bloom
+  // at typical particle alpha values.  Yellow/orange at high Hs still glow
+  // warmly because both R+G channels contribute together.
+  vec3 c0 = vec3(  8,  20, 135)/255.;  // 0.00 — dark navy
+  vec3 c1 = vec3(  5, 145, 185)/255.;  // 0.25 — steel cyan
+  vec3 c2 = vec3( 25, 165,  45)/255.;  // 0.50 — forest green
+  vec3 c3 = vec3(225, 215,  15)/255.;  // 0.75 — amber yellow
+  vec3 c4 = vec3(185,  10,  10)/255.;  // 1.00 — deep red
+  if(t < 0.25) return mix(c0, c1, t / 0.25);
+  if(t < 0.50) return mix(c1, c2, (t - 0.25) / 0.25);
+  if(t < 0.75) return mix(c2, c3, (t - 0.50) / 0.25);
+  return mix(c3, c4, clamp((t - 0.75) / 0.25, 0.0, 1.0));
+}
+
+vec4 fetch(sampler2D tex, float idx){
+  float r = u_particle_res;
+  vec4 s = texelFetch(tex, ivec2(int(mod(idx,r)), int(floor(idx/r))), 0);
+  s.a *= u_speed_decode;  // decode quantized speed — no-op when u_speed_decode == 1.0
+  return s;
+}
+
+// Mercator → CSS pixel coords (Y increases downward)
+vec2 to_pixel(vec2 pos_norm){
+  vec2 lonlat = pos_norm * u_domain_span + u_domain_min;
+  float sin_lat = sin(lonlat.y * PI / 180.);
+  float mx = lonlat.x / 360. + 0.5;
+  float my = 0.5 - 0.25 * log((1.+sin_lat)/(1.-sin_lat)) / PI;
+  return (vec2(mx, my) - u_center_merc) * u_world_size + u_canvas_size * 0.5;
+}
+
+vec2 pixel_to_ndc(vec2 px){
+  return vec2(px.x / u_canvas_size.x * 2.0 - 1.0,
+              1.0 - px.y / u_canvas_size.y * 2.0);
+}
+
+void main(){
+  // Instanced rendering: gl_InstanceID selects the particle, gl_VertexID selects
+  // the local vertex (0-8: 6 rect + 3 arrowhead).  The draw call is
+  // drawArraysInstanced(TRIANGLES, 0, 9, N_PARTICLES).
+  float pidx  = float(gl_InstanceID);  // one instance per particle
+  float local = float(gl_VertexID);    // 0–8: local vertex within the shape
+
+  vec4 curr_s = fetch(u_particles_curr, pidx);
+  vec4 prev_s = fetch(u_particles_prev, pidx);
+
+  float age   = curr_s.b;
+  float speed = curr_s.a;
+
+  // Hide freshly-spawned particles (avoid teleport streaks)
+  bool fresh = age < 2.0 / float(${MAX_AGE_FRAMES});
+  if(fresh){ gl_Position = vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.0; v_is_arrow=0.0; return; }
+
+  // Work in CSS pixel space so the extrusion distance is screen-relative
+  vec2 px_prev = to_pixel(prev_s.rg);
+  vec2 px_curr = to_pixel(curr_s.rg);
+
+  vec2 seg = px_curr - px_prev;
+  float seg_len = length(seg);
+  // Skip degenerate segments (particle didn't move at least 0.05 px)
+  if(seg_len < 0.05){ gl_Position = vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.0; v_is_arrow=0.0; return; }
+  // Clamp runaway quads from NaN/gap jumps — tune 40-120 to taste
+  if(seg_len > 60.0){ gl_Position = vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.0; v_is_arrow=0.0; return; }
+
+  vec2 along = seg / seg_len;
+  vec2 perp  = vec2(-along.y, along.x);  // 90° rotated, still unit length
+  float hw   = u_line_width * 0.5;
+
+  // 2SD colour stretch — drives opacity for both modes (transport magnitude → alpha).
+  float t_color = clamp((speed - u_speed_lo) / max(u_speed_range, 0.001), 0.0, 1.0);
+  // Wave: colour by Hs (significant wave height, 0–3 m) at the particle's domain
+  // position.  Opacity still reflects transport flux — bright = strong transport,
+  // colour = sea state severity.
+  if (u_is_wave_mode > 0.5) {
+    float hs   = texture(u_hs_tex, curr_s.rg).r;
+    float hs_t = clamp((hs - u_hs_lo) / max(u_hs_range, 0.001), 0.0, 1.0);  // data-driven stretch
+    v_color = wave_to_color(hs_t);
+  } else {
+    v_color = speed_to_color(t_color * 42.0);
+  }
+  float t_alpha = t_color;
+  // Fade arrowheads out on very short segments — they look noisy on stalled particles
+  float arrowFade = smoothstep(2.0, 8.0, seg_len);
+
+  // ── Rect body: vertices 0-5 (two CCW triangles) ──────────────────────────
+  if(local < 6.0){
+    vec2 base;
+    float side;
+    if     (local < 0.5){ base = px_prev; side = -1.0; }
+    else if(local < 1.5){ base = px_prev; side =  1.0; }
+    else if(local < 2.5){ base = px_curr; side =  1.0; }
+    else if(local < 3.5){ base = px_prev; side = -1.0; }
+    else if(local < 4.5){ base = px_curr; side =  1.0; }
+    else                 { base = px_curr; side = -1.0; }
+    gl_Position = vec4(pixel_to_ndc(base + perp * (hw * side)), 0., 1.);
+    v_alpha = mix(0.35, 0.95, t_alpha) * (1.0 - age);
+    v_cross = side;
+    v_is_arrow = 0.0;
+
+  // ── Arrowhead: vertices 6-8 (one filled triangle at px_curr) ─────────────
+  // The tip points in the direction of motion; the base sits hw_arrow behind.
+  } else {
+    float arrowLocal = local - 6.0;         // 0, 1, 2
+    float arrowLen   = u_line_width * 3.5;  // longitudinal extent (scales with line width)
+    float arrowHW    = u_line_width * 1.6;  // half-width of base (slightly broader than streak)
+    vec2 offset;
+    if      (arrowLocal < 0.5) offset = along * arrowLen;              // forward tip
+    else if (arrowLocal < 1.5) offset = -along * arrowLen * 0.1 + perp * arrowHW;  // base-left
+    else                       offset = -along * arrowLen * 0.1 - perp * arrowHW;  // base-right
+    gl_Position = vec4(pixel_to_ndc(px_curr + offset), 0., 1.);
+    // Arrowhead slightly brighter / less fade to stand out from the trail body.
+    // arrowFade suppresses arrowheads on near-stationary particles to reduce noise.
+    v_color = clamp(v_color * 1.2, 0.0, 1.0);
+    v_alpha = mix(0.55, 1.0, t_alpha) * (1.0 - age * 0.6) * arrowFade;
+    v_cross = 0.0;
+    v_is_arrow = 1.0;
+  }
+}`;
+
+const SRC_FRAG_DRAW = `#version 300 es
+precision mediump float;
+in vec3 v_color; in float v_alpha; in float v_cross; in float v_is_arrow;
+out vec4 fragColor;
+void main(){
+  float alpha = v_alpha;
+  if(v_is_arrow < 0.5){
+    float fw = max(fwidth(v_cross), 0.001) * 1.5;
+    float edge = 1.0 - smoothstep(1.0 - fw, 1.0 + fw, abs(v_cross));
+    alpha *= edge;
+  }
+  alpha *= 0.80;
+  if(alpha < 0.005) discard;
+  // Premultiplied output for stable compositing.
+  fragColor = vec4(v_color * alpha, alpha);
+}`;
+
+// ── COMPOSITE PASS: fade old trail, blend in new lines ───────────────────────
+const SRC_FRAG_COMPOSITE = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail;   // previous frame's trail
+uniform sampler2D u_lines;   // fresh particle lines
+uniform float     u_fade;
+in vec2 v_uv;
+out vec4 fragColor;
+void main(){
+  vec4 t = texture(u_trail, v_uv);
+  vec4 l = texture(u_lines, v_uv);
+  // Fade trail
+  t *= u_fade;
+  // Premultiplied Porter-Duff "over": lines over faded trail.
+  fragColor = l + t * (1.0 - l.a);
+}`;
+
+// ── DISPLAY PASS: blit trail texture to default framebuffer ──────────────────
+const SRC_FRAG_DISPLAY = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail;
+uniform vec2 u_texel;
+uniform float u_aspect;
+uniform float u_vignette_strength;
+uniform float u_bloom_strength;
+in vec2 v_uv;
+out vec4 fragColor;
+void main(){
+  vec4 base = texture(u_trail, v_uv);
+  vec3 bloom = vec3(0.0);
+  vec2 ox = vec2(u_texel.x * 2.0, 0.0);
+  vec2 oy = vec2(0.0, u_texel.y * 2.0);
+  vec2 d0 = ox + oy;
+  vec2 d1 = ox - oy;
+  const vec3 threshold = vec3(0.44);
+  // Raise threshold above the peak single-channel values of the muted
+  // SST ramp (~0.73) at half-alpha so only truly bright trail accumulations
+  // bloom — prevents neon halos around per-particle colour regions.
+  vec3 b0 = max(base.rgb - threshold, vec3(0.0));
+  vec3 b1 = max(texture(u_trail, v_uv + ox).rgb - threshold, vec3(0.0));
+  vec3 b2 = max(texture(u_trail, v_uv - ox).rgb - threshold, vec3(0.0));
+  vec3 b3 = max(texture(u_trail, v_uv + oy).rgb - threshold, vec3(0.0));
+  vec3 b4 = max(texture(u_trail, v_uv - oy).rgb - threshold, vec3(0.0));
+  vec3 b5 = max(texture(u_trail, v_uv + d0).rgb - threshold, vec3(0.0));
+  vec3 b6 = max(texture(u_trail, v_uv - d0).rgb - threshold, vec3(0.0));
+  vec3 b7 = max(texture(u_trail, v_uv + d1).rgb - threshold, vec3(0.0));
+  vec3 b8 = max(texture(u_trail, v_uv - d1).rgb - threshold, vec3(0.0));
+  // Weighted 8-tap star kernel (plus center) gives a rounder glow than
+  // cardinal-only taps, removing the visible "+" artifact on hotspots.
+  bloom = b0 * 0.22
+        + (b1 + b2 + b3 + b4) * 0.14
+        + (b5 + b6 + b7 + b8) * 0.11;
+  bloom *= u_bloom_strength;
+
+  vec2 p = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+  float d = length(p);
+  float vignette = 1.0 - smoothstep(0.35, 0.95, d) * u_vignette_strength;
+  vec3 rgb = (base.rgb + bloom) * vignette;
+  fragColor = vec4(rgb, base.a);
+}`;
+
+// ── FLOW BAKE PASS: rasterize mesh velocities into a regular texture on GPU ───
+// This replaces the CPU IDW rasterization path when float/half-float FBOs exist.
+const SRC_VERT_FLOW_BAKE = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 a_uv;   // mesh vertex in normalized [0,1] domain
+layout(location = 1) in vec2 a_vel;  // per-vertex flow vector (u, v)
+out vec2 v_vel;
+void main(){
+  v_vel = a_vel;
+  gl_Position = vec4(a_uv * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const SRC_FRAG_FLOW_BAKE = `#version 300 es
+precision highp float;
+in vec2 v_vel;
+out vec4 fragColor;
+void main(){
+  fragColor = vec4(v_vel, 0.0, 1.0);
+}`;
+
+// ─── WebGL helpers ───────────────────────────────────────────────────────────
+function compileShader(type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    throw new Error('Shader compile error:\n' + gl.getShaderInfoLog(s) + '\n---\n' + src);
+  return s;
+}
+function linkProgram(vsSrc, fsSrc){
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER,   vsSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS))
+    throw new Error('Program link error: ' + gl.getProgramInfoLog(p));
+  return p;
+}
+function makeTexture(w, h, internalFmt, fmt, type, data=null, filter=gl.LINEAR){
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, w, h, 0, fmt, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+function makeFBO(tex){
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if (status !== gl.FRAMEBUFFER_COMPLETE){
+    const msg = `FBO incomplete: 0x${status.toString(16)} — float texture rendering likely unsupported`;
+    hud.textContent = msg;
+    console.error(msg);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return fbo;
+}
+function bindTex(unit, tex){ gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
+// Uniform location cache keyed by (WebGLProgram, name) — avoids repeated string
+// hash lookups inside gl.getUniformLocation on hot render paths (~20 calls/frame).
+const _uniCache = new WeakMap();
+function uni(p, name){
+  let pc = _uniCache.get(p);
+  if (!pc){ pc = new Map(); _uniCache.set(p, pc); }
+  let loc = pc.get(name);
+  if (loc === undefined){ loc = gl.getUniformLocation(p, name); pc.set(name, loc); }
+  return loc;
+}
+
+// ─── Programs ────────────────────────────────────────────────────────────────
+const updateProg    = linkProgram(SRC_VERT_QUAD,    SRC_FRAG_UPDATE);
+const drawProg      = linkProgram(SRC_VERT_DRAW,    SRC_FRAG_DRAW);
+const compositeProg = linkProgram(SRC_VERT_QUAD,    SRC_FRAG_COMPOSITE);
+const displayProg   = linkProgram(SRC_VERT_QUAD,    SRC_FRAG_DISPLAY);
+const flowBakeProg  = linkProgram(SRC_VERT_FLOW_BAKE, SRC_FRAG_FLOW_BAKE);
+hudLog('All shaders compiled & linked');
+
+// Full-screen quad VAO (shared by update / composite / display passes)
+const quadVAO = gl.createVertexArray();
+gl.bindVertexArray(quadVAO);
+const quadBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const quadPos = 0;  // matches layout(location=0) in SRC_VERT_QUAD
+gl.enableVertexAttribArray(quadPos);
+gl.vertexAttribPointer(quadPos, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+// Draw prog uses gl_InstanceID + gl_VertexID — no VAO vertex attributes needed.
+// drawArraysInstanced issues N_PARTICLES instances of 9 vertices each so the
+// driver can batch them optimally, unlike the raw vertex-pulling approach.
+const drawVAO = gl.createVertexArray();  // empty VAO — shape is implicit in gl_VertexID
+
+// Speed distribution stats for 2SD colour stretch
+const speedStats = {
+  wind: { lo: 0.0, range: 35.0 },
+  wave: { lo: 0.0, range: 35.0 },
+  hs:   { lo: 0.4, range: 1.4  },  // Hs colour stretch (m); overwritten on first data load
+};
+// Exponentially-smoothed copy used for GPU uniforms.  When recomputeSpeedStats
+// snaps the target at an A→B roll, the displayed values glide to the new target
+// over ~0.4 s instead of snapping — eliminates the colour-remap flash at step
+// boundaries (τ ≈ 0.4s → half-life ≈ 0.28s — fast enough to track, slow enough
+// to be imperceptible as a flash).
+const speedStatsDisplayed = {
+  wind: { lo: 0.0, range: 35.0 },
+  wave: { lo: 0.0, range: 35.0 },
+  hs:   { lo: 0.4, range: 1.4  },
+};
+
+// ─── State ───────────────────────────────────────────────────────────────────
+// A/B texture pair for temporal interpolation:
+//   A = current timestep T_k, B = next timestep T_{k+1}
+//   texAlpha advances 0→1 each render frame; when it reaches 1 we roll A←B
+//   and pre-fetch a new B, producing seamless continuous motion.
+let windTexA    = null, windTexB    = null;
+let waveTexA    = null, waveTexB    = null;
+let hsTexA      = null, hsTexB      = null;  // Hs sig-wave-height scalar textures (coloring)
+let texAlpha    = 0;           // interpolation factor between A and B
+let bAlphaSmoothed = 0;        // smoothed availability of windTexB (1=ready, eases to 0 when missing)
+let waveSpeedX  = 0, waveSpeedY = 0;
+let activeField = 'wind';     // 'wind' | 'wave'
+let particleTex = [null, null];
+let particleFBO = [null, null];
+let trailTex    = [null, null];
+let trailFBO    = [null, null];
+let linesTex    = null;
+let linesFBO    = null;
+let curr   = 0;      // ping-pong index (0 or 1)
+let W = 0, H = 0;   // CSS canvas dims (updated on resize)
+
+// JSON data for hover tooltip (CPU side)
+let flowData    = null;         // current displayed step's data (merged with meshData)
+let flowDataB   = null;         // pre-fetched next step (used when alpha rolls)
+let meshData    = null;         // static mesh: lon, lat, triangles, times
+let bins        = null, binMeta = null;
+
+// Time-step state
+let currentTimeIdx = 0;
+let isPlaying      = false;
+let playbackSpeed  = 1;
+let lastFrameMs    = performance.now();
+let guidedMode = false;
+let lastGuidedMoveMs = 0;
+let lastUserInteractMs = 0;
+let timeMs = null;
+let cameraMotionBlend = 0;
+
+// ── Texture ring-buffer cache ────────────────────────────────────────────────
+// Holds up to TEX_CACHE_SIZE fetched timesteps so the render loop never stalls
+// waiting for a network fetch.  Texture ownership lives here; windTexA/B are
+// read-only references into this map.  Eviction only removes entries whose
+// index is more than LOOKAHEAD steps behind currentTimeIdx.
+const TEX_CACHE_SIZE = 6;
+const LOOKAHEAD      = 4;
+const texCache       = new Map();  // timeIdx → { windTex, waveTex, hsTex, flowData }
+const _fetchingSet   = new Set();  // timeIdx values currently being fetched
+
+// GPU flow-bake mesh resources (static topology + dynamic per-step velocities).
+let flowBakeVAO = null;
+let flowBakeVelBuf = null;
+let flowBakeIdxCount = 0;
+let flowBakeVelData = null;
+let flowBakeReady = false;
+
+// ─── Wind texture: rasterise scattered JSON → 256×256 regular grid ───────────
+function buildWindTexture(flow){
+  const GW = WIND_RES, GH = WIND_RES;
+  const n   = flow.lon.length;
+
+  // Build spatial bins for fast nearest-neighbour lookup
+  const [minLon, maxLon] = finiteMinMax(flow.lon);
+  const [minLat, maxLat] = finiteMinMax(flow.lat);
+  const spanLon = maxLon - minLon, spanLat = maxLat - minLat;
+
+  const gx = 80, gy = 80;
+  const bw = spanLon / gx, bh = spanLat / gy;
+  const grid = Array.from({length: gx * gy}, () => []);
+  const clamp = (v,lo,hi) => Math.max(lo, Math.min(hi, v));
+
+  for (let i = 0; i < n; i++){
+    const x = flow.lon[i], y = flow.lat[i];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const ix = clamp(Math.floor((x-minLon)/bw), 0, gx-1);
+    const iy = clamp(Math.floor((y-minLat)/bh), 0, gy-1);
+    grid[iy*gx+ix].push(i);
+  }
+
+  // ── Triangle spatial hash for ocean/land mask ─────────────────────────────
+  // The mesh triangulation covers only the ocean domain.  Any texture pixel
+  // that falls outside all mesh triangles is land and receives zero velocity,
+  // so particles that drift ashore lose their driving force and are respawned.
+  const hasTris = Array.isArray(flow.triangles) && flow.triangles.length > 0;
+  const tmgx = 40, tmgy = 40;
+  const tmdx = spanLon / tmgx, tmdy = spanLat / tmgy;
+  const triGrid = hasTris ? Array.from({length: tmgx * tmgy}, () => []) : null;
+  if (hasTris) {
+    for (let ti = 0; ti < flow.triangles.length; ti++) {
+      const [a, b, c] = flow.triangles[ti];
+      const tMinLon = Math.min(flow.lon[a], flow.lon[b], flow.lon[c]);
+      const tMaxLon = Math.max(flow.lon[a], flow.lon[b], flow.lon[c]);
+      const tMinLat = Math.min(flow.lat[a], flow.lat[b], flow.lat[c]);
+      const tMaxLat = Math.max(flow.lat[a], flow.lat[b], flow.lat[c]);
+      const gx0 = Math.max(0, Math.floor((tMinLon - minLon) / tmdx));
+      const gx1 = Math.min(tmgx - 1, Math.floor((tMaxLon - minLon) / tmdx));
+      const gy0 = Math.max(0, Math.floor((tMinLat - minLat) / tmdy));
+      const gy1 = Math.min(tmgy - 1, Math.floor((tMaxLat - minLat) / tmdy));
+      for (let gy = gy0; gy <= gy1; gy++)
+        for (let gx = gx0; gx <= gx1; gx++)
+          triGrid[gy * tmgx + gx].push(ti);
+    }
+  }
+
+  // IDW-fill the regular grid — RG only (u, v), 2 floats per texel
+  const K = 5;
+  const texelCount = GW * GH;
+  const data = new Float32Array(texelCount * 2);
+  const valid = new Uint8Array(texelCount);  // 1 where velocity is trustworthy
+
+  for (let row = 0; row < GH; row++){
+    for (let col = 0; col < GW; col++){
+      const lon = minLon + (col + 0.5)/GW * spanLon;
+      const lat = minLat + (row + 0.5)/GH * spanLat;
+
+      // gather K nearest candidates from surrounding bins
+      const ix0 = clamp(Math.floor((lon-minLon)/bw), 0, gx-1);
+      const iy0 = clamp(Math.floor((lat-minLat)/bh), 0, gy-1);
+
+      const cands = [];
+      for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++){
+        const bx = ix0+dx, by = iy0+dy;
+        if (bx<0||bx>=gx||by<0||by>=gy) continue;
+        for (const i of grid[by*gx+bx]){
+          const ddx = flow.lon[i]-lon, ddy = flow.lat[i]-lat;
+          cands.push([ddx*ddx+ddy*ddy, i]);
+        }
+      }
+      cands.sort((a,b)=>a[0]-b[0]);
+
+      // Max-distance cutoff: if the nearest node is more than ~11 km away
+      // (0.10°) the pixel is in a data-sparse fringe — leave it as (0,0)
+      // rather than extrapolating from a very distant node.  This eliminates
+      // the rectangular "box" artifacts at the outer edges of the model domain.
+      const MAX_IDW_D2 = 0.10 * 0.10;  // 0.10° ≈ 11 km
+      if (!cands.length || cands[0][0] > MAX_IDW_D2) {
+        // no nearby data — skip to next pixel (data stays 0)
+      } else {
+
+      let wu=0, wv=0, wsum=0;
+      for (let k=0; k<Math.min(K, cands.length); k++){
+        const [d2, i] = cands[k];
+        const u = flow.u[i], v = flow.v[i];
+        if (!Number.isFinite(u)||!Number.isFinite(v)) continue;
+        const w = 1/Math.max(1e-12, Math.sqrt(d2));
+        wu += u*w; wv += v*w; wsum += w;
+      }
+
+      // Ocean mask: only write velocity inside the mesh triangulation.
+      // Pixels over land stay (0,0) — particles stall and re-spawn in ocean.
+      let isOcean = !hasTris;  // skip mask when no triangulation present
+      if (hasTris) {
+        const tix = clamp(Math.floor((lon - minLon) / tmdx), 0, tmgx - 1);
+        const tiy = clamp(Math.floor((lat - minLat) / tmdy), 0, tmgy - 1);
+        const tlist = triGrid[tiy * tmgx + tix];
+        for (const ti of tlist) {
+          const [a, b, c] = flow.triangles[ti];
+          const ax = flow.lon[a], ay = flow.lat[a];
+          const bx = flow.lon[b], by = flow.lat[b];
+          const cx = flow.lon[c], cy = flow.lat[c];
+          const d1  = (lon - bx) * (ay - by) - (ax - bx) * (lat - by);
+          const d2t = (lon - cx) * (by - cy) - (bx - cx) * (lat - cy);
+          const d3  = (lon - ax) * (cy - ay) - (cx - ax) * (lat - ay);
+          const hasNeg = d1 < 0 || d2t < 0 || d3 < 0;
+          const hasPos = d1 > 0 || d2t > 0 || d3 > 0;
+          if (!(hasNeg && hasPos)) { isOcean = true; break; }
+        }
+      }
+
+      const tidx = row*GW + col;
+      const pidx = tidx*2;
+      if (wsum > 0 && isOcean){
+        data[pidx]   = wu/wsum;  // u (m/s)
+        data[pidx+1] = wv/wsum;  // v (m/s)
+        valid[tidx] = 1;
+      }
+      } // end else (cands within MAX_IDW_D2)
+    }
+  }
+
+  // Remove tiny disconnected components that tend to produce square "islands"
+  // of motion near the sparse-data fringe.
+  const MIN_COMPONENT_TEXELS = 64;
+  const seen = new Uint8Array(texelCount);
+  const queue = new Int32Array(texelCount);
+  const component = new Int32Array(texelCount);
+  const nb4 = [-1, 1, -GW, GW];
+  for (let i = 0; i < texelCount; i++) {
+    if (!valid[i] || seen[i]) continue;
+    let qh = 0, qt = 0, cc = 0;
+    queue[qt++] = i;
+    seen[i] = 1;
+    while (qh < qt) {
+      const cur = queue[qh++];
+      component[cc++] = cur;
+      const cx = cur % GW;
+      const cy = Math.floor(cur / GW);
+      for (let n = 0; n < 4; n++) {
+        const nb = cur + nb4[n];
+        if (n === 0 && cx === 0) continue;
+        if (n === 1 && cx === GW - 1) continue;
+        if (n === 2 && cy === 0) continue;
+        if (n === 3 && cy === GH - 1) continue;
+        if (!valid[nb] || seen[nb]) continue;
+        seen[nb] = 1;
+        queue[qt++] = nb;
+      }
+    }
+    if (cc < MIN_COMPONENT_TEXELS) {
+      for (let k = 0; k < cc; k++) {
+        const tidx = component[k];
+        valid[tidx] = 0;
+        data[tidx*2] = 0.0;
+        data[tidx*2+1] = 0.0;
+      }
+    }
+  }
+
+  // Confidence feather at the boundary: attenuate velocities where the 3x3
+  // neighborhood is mostly invalid. This avoids hard-edged block artifacts.
+  for (let row = 0; row < GH; row++) {
+    for (let col = 0; col < GW; col++) {
+      const tidx = row*GW + col;
+      if (!valid[tidx]) continue;
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = row + dy;
+        if (yy < 0 || yy >= GH) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = col + dx;
+          if (xx < 0 || xx >= GW) continue;
+          if (valid[yy*GW + xx]) n++;
+        }
+      }
+      const conf = n / 9.0;
+      const edge = Math.max(0, Math.min(1, (conf - 0.35) / 0.50));  // smoothstep-ish
+      const pidx = tidx*2;
+      data[pidx] *= edge;
+      data[pidx+1] *= edge;
+      if (edge < 0.12) {
+        data[pidx] = 0.0;
+        data[pidx+1] = 0.0;
+        valid[tidx] = 0;
+      }
+    }
+  }
+
+  // Wind textures are sampled-only (never FBO targets), so RG32F upload is always
+  // valid in WebGL2 regardless of EXT_color_buffer_float.  On devices that lack
+  // OES_texture_float_linear we fall back to NEAREST filtering — slightly less
+  // smooth but functionally correct.
+  const windFilter = extFloatLin ? gl.LINEAR : gl.NEAREST;
+  const tex = makeTexture(GW, GH, gl.RG32F, gl.RG, gl.FLOAT, data, windFilter);
+  return { tex };
+}
+
+function initFlowBakeMesh(mesh){
+  flowBakeReady = false;
+  flowBakeIdxCount = 0;
+  flowBakeVelData = null;
+  if (!canRenderFloat) return;
+  if (!mesh || !Array.isArray(mesh.lon) || !Array.isArray(mesh.lat) || !Array.isArray(mesh.triangles)) return;
+  const n = mesh.lon.length;
+  if (!n || !mesh.triangles.length) return;
+  if (!Number.isFinite(domainSpan[0]) || !Number.isFinite(domainSpan[1]) || domainSpan[0] <= 0 || domainSpan[1] <= 0) return;
+
+  const uv = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    uv[i * 2]     = (mesh.lon[i] - domainMin[0]) / domainSpan[0];
+    uv[i * 2 + 1] = (mesh.lat[i] - domainMin[1]) / domainSpan[1];
+  }
+
+  const triCount = mesh.triangles.length;
+  const idx = new Uint16Array(triCount * 3);
+  for (let t = 0; t < triCount; t++) {
+    const tri = mesh.triangles[t];
+    idx[t * 3]     = tri[0];
+    idx[t * 3 + 1] = tri[1];
+    idx[t * 3 + 2] = tri[2];
+  }
+
+  flowBakeVAO = gl.createVertexArray();
+  gl.bindVertexArray(flowBakeVAO);
+
+  const uvBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  flowBakeVelBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, flowBakeVelBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, n * 2 * 4, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+
+  flowBakeIdxCount = idx.length;
+  flowBakeVelData = new Float32Array(n * 2);
+  flowBakeReady = true;
+  hudLog(`Flow field bake: GPU mesh raster enabled (${triCount} tris)`);
+}
+
+function buildWindTextureGPU(flow){
+  if (!flowBakeReady || !flowBakeVAO || !flowBakeVelBuf || !flowBakeIdxCount) return null;
+  const n = flow.lon.length;
+  if (flowBakeVelData.length !== n * 2) return null;
+  if (!flow.u || !flow.v || flow.u.length !== n || flow.v.length !== n) return null;
+
+  for (let i = 0; i < n; i++) {
+    const u = flow.u[i], v = flow.v[i];
+    flowBakeVelData[i * 2]     = Number.isFinite(u) ? u : 0.0;
+    flowBakeVelData[i * 2 + 1] = Number.isFinite(v) ? v : 0.0;
+  }
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, flowBakeVelBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, flowBakeVelData);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+  const windFilter = extFloatLin ? gl.LINEAR : gl.NEAREST;
+  const tex = extFloat
+    ? makeTexture(WIND_RES, WIND_RES, gl.RGBA32F, gl.RGBA, gl.FLOAT, null, windFilter)
+    : makeTexture(WIND_RES, WIND_RES, gl.RGBA16F, gl.RGBA, gl.FLOAT, null, windFilter);
+  const fbo = makeFBO(tex);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.viewport(0, 0, WIND_RES, WIND_RES);
+  gl.disable(gl.BLEND);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(flowBakeProg);
+  gl.bindVertexArray(flowBakeVAO);
+  gl.drawElements(gl.TRIANGLES, flowBakeIdxCount, gl.UNSIGNED_SHORT, 0);
+  gl.bindVertexArray(null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fbo);
+
+  return { tex };
+}
+
+function buildFlowTexture(flow){
+  const gpu = buildWindTextureGPU(flow);
+  if (gpu) return gpu;
+  return buildWindTexture(flow);
+}
+
+// ─── Particle textures ───────────────────────────────────────────────────────
+// Whether the particle state must be quantized to 8 bits (lowest-tier devices).
+const particleUseQuantized = !extFloat && !extHalfFloat;
+if (particleUseQuantized) hudLog('⚠ RGBA8 quantized particle storage active (no float FBO support)');
+function initParticleTextures(){
+  const N = PARTICLE_RES * PARTICLE_RES;
+  // Three-tier float precision for the particle state texture:
+  //   Tier 1 (EXT_color_buffer_float):       RGBA32F — full float, no precision loss
+  //   Tier 2 (EXT_color_buffer_half_float):  RGBA16F — half float, ~3 decimal digits
+  //   Tier 3 (neither):                      RGBA8   — 8-bit quantized;
+  //     lon/lat/age stored as 0–1 uint8, speed as speed/QUANTIZE_MAX_SPEED in [0,1]
+  let fmt, typ;
+  if (extFloat)          { fmt = gl.RGBA32F; typ = gl.FLOAT; }
+  else if (extHalfFloat) { fmt = gl.RGBA16F; typ = gl.FLOAT; }  // Float32 upload, half storage
+  else                   { fmt = gl.RGBA8;   typ = gl.UNSIGNED_BYTE; }
+
+  for (let i = 0; i < 2; i++){
+    let data;
+    if (particleUseQuantized){
+      data = new Uint8Array(N * 4);
+      for (let p = 0; p < N; p++){
+        data[p*4]   = Math.floor(Math.random() * 256);
+        data[p*4+1] = Math.floor(Math.random() * 256);
+        data[p*4+2] = Math.floor(Math.random() * 256);
+        data[p*4+3] = 0;  // speed = 0 initially
+      }
+    } else {
+      data = new Float32Array(N * 4);
+      for (let p = 0; p < N; p++){
+        data[p*4]   = Math.random();
+        data[p*4+1] = Math.random();
+        data[p*4+2] = Math.random();
+        data[p*4+3] = 0;
+      }
+    }
+    particleTex[i] = makeTexture(PARTICLE_RES, PARTICLE_RES, fmt, gl.RGBA, typ, data, gl.NEAREST);
+    particleFBO[i] = makeFBO(particleTex[i]);
+  }
+}
+
+// ─── Screen-sized textures (trail + lines) — recreated on resize ─────────────
+function initScreenTextures(w, h){
+  // Destroy old if present
+  for (let i=0;i<2;i++){
+    if (trailTex[i]) gl.deleteTexture(trailTex[i]);
+    if (trailFBO[i]) gl.deleteFramebuffer(trailFBO[i]);
+  }
+  if (linesTex) gl.deleteTexture(linesTex);
+  if (linesFBO) gl.deleteFramebuffer(linesFBO);
+
+  for (let i = 0; i < 2; i++){
+    // LINEAR_MIPMAP_LINEAR gives better quality when the trail is displayed at
+    // sub-1:1 scale (low zoom levels).  generateMipmap is called after each
+    // composite pass to keep the chain current.
+    trailTex[i] = makeTexture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.LINEAR_MIPMAP_LINEAR);
+    trailFBO[i] = makeFBO(trailTex[i]);
+    // Explicitly clear so trail starts transparent, not with GPU garbage data
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[i]);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  linesTex = makeTexture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.NEAREST);
+  linesFBO = makeFBO(linesTex);
+}
+
+// ─── Resize (DPR-aware) ──────────────────────────────────────────────────────
+function resizeCanvas(){
+  const dpr = window.devicePixelRatio || 1;
+  const w   = Math.floor(window.innerWidth  * dpr);
+  const h   = Math.floor(window.innerHeight * dpr);
+  if (w === W && h === H) return;
+  W = w; H = h;
+  canvas.width  = w; canvas.style.width  = window.innerWidth  + 'px';
+  canvas.height = h; canvas.style.height = window.innerHeight + 'px';
+  if (trailFBO[0]) initScreenTextures(w, h);   // recreates trail FBOs
+}
+window.addEventListener('resize', resizeCanvas);
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ─── Mercator projection uniforms (computed from MapLibre's current transform) ─
+function getProjectionUniforms(){
+  const zoom      = map.getZoom();
+  const worldSize = 512 * Math.pow(2, zoom);   // CSS pixels for full Mercator world
+  const { lng, lat } = map.getCenter();
+  const sinLat    = Math.sin(lat * Math.PI / 180);
+  const cx        = lng / 360 + 0.5;
+  const cy        = 0.5 - 0.25 * Math.log((1+sinLat)/(1-sinLat)) / Math.PI;
+  return { worldSize, cx, cy };
+}
+
+// ─── CPU-side IDW for mouse tooltip ─────────────────────────────────────────
+function finiteMinMax(arr){
+  let lo=Infinity, hi=-Infinity;
+  for (const x of arr){ if(!Number.isFinite(x))continue; if(x<lo)lo=x; if(x>hi)hi=x; }
+  return [lo, hi];
+}
+function buildBins(flow){
+  const n = flow.lon.length;
+  const [minLon,maxLon]=[...finiteMinMax(flow.lon)];
+  const [minLat,maxLat]=[...finiteMinMax(flow.lat)];
+  const spanLon=maxLon-minLon, spanLat=maxLat-minLat;
+  if(spanLon<=0||spanLat<=0||!Number.isFinite(minLon)){bins=[];binMeta=null;return;}
+  const gx=120,gy=120;
+  const dx=spanLon/gx, dy=spanLat/gy;
+  const grid=Array.from({length:gx*gy},()=>[]);
+  const idx=(x,y)=>Math.max(0,Math.min(gy-1,Math.floor((y-minLat)/dy)))*gx+Math.max(0,Math.min(gx-1,Math.floor((x-minLon)/dx)));
+  for(let i=0;i<n;i++){
+    const x=flow.lon[i],y=flow.lat[i];
+    if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+    grid[idx(x,y)].push(i);
+  }
+  bins=grid; binMeta={minLon,minLat,gx,gy,dx,dy};
+}
+function sampleUV_IDW(lon, lat, k=6, uArr=null, vArr=null){
+  if(!binMeta||!bins||!flowData)return null;
+  const uData = uArr || flowData.u;
+  const vData = vArr || flowData.v;
+  const {minLon,minLat,gx,gy,dx,dy}=binMeta;
+  const ix=Math.max(0,Math.min(gx-1,Math.floor((lon-minLon)/dx)));
+  const iy=Math.max(0,Math.min(gy-1,Math.floor((lat-minLat)/dy)));
+  const cands=[];
+  for(let oy=-1;oy<=1;oy++) for(let ox=-1;ox<=1;ox++){
+    const nx=ix+ox,ny=iy+oy;
+    if(nx<0||nx>=gx||ny<0||ny>=gy)continue;
+    for(const i of bins[ny*gx+nx]){
+      const d2=(flowData.lon[i]-lon)**2+(flowData.lat[i]-lat)**2;
+      cands.push([d2,i]);
+    }
+  }
+  if(!cands.length)return null;
+  cands.sort((a,b)=>a[0]-b[0]);
+  let wsum=0,usum=0,vsum=0;
+  for(let c=0;c<Math.min(k,cands.length);c++){
+    const[d2,i]=cands[c];
+    if(i>=uData.length||i>=vData.length)continue;
+    const u=uData[i],v=vData[i];
+    if(!Number.isFinite(u)||!Number.isFinite(v))continue;
+    const w=1/Math.max(1e-12,Math.sqrt(d2));
+    usum+=u*w;vsum+=v*w;wsum+=w;
+  }
+  return wsum>0?{u:usum/wsum,v:vsum/wsum}:null;
+}
+
+// ─── Legend ──────────────────────────────────────────────────────────────────
+function setupLegend(){
+  setLegendGradient(false);
+}
+function setLegendGradient(isWave){
+  const ramp = isWave
+    ? [[8,20,135],[5,145,185],[25,165,45],[225,215,15],[185,10,10]]  // muted oceanographic SST
+    : [[36,104,180],[60,157,194],[128,205,193],[255,255,191],[254,174,97],[215,25,28],[165,0,38]];
+  const n = Math.max(1, ramp.length - 1);
+  const stops = ramp
+    .map((c, i) => `rgb(${c.join(',')}) ${((i / n) * 100).toFixed(0)}%`)
+    .join(',');
+  document.getElementById('gradient-bar').style.background = `linear-gradient(to right,${stops})`;
+}
+const legendEls = {
+  title: document.getElementById('legend-title'),
+  unit: document.getElementById('legend-unit'),
+  l0: document.getElementById('legend-l0'),
+  l1: document.getElementById('legend-l1'),
+  l2: document.getElementById('legend-l2'),
+  l3: document.getElementById('legend-l3'),
+  l4: document.getElementById('legend-l4'),
+  l5: document.getElementById('legend-l5'),
+};
+let legendValues = [0, 5, 10, 15, 25, 35];
+let legendAnimToken = 0;
+
+function formatLegendValue(v, isWave, isLast){
+  if (!Number.isFinite(v)) return '--';
+  let txt;
+  if (isWave) txt = v < 1 ? v.toFixed(2) : v.toFixed(1);
+  else txt = v < 10 ? v.toFixed(1) : v.toFixed(0);
+  return isLast ? `${txt}+` : txt;
+}
+
+function animateLegendTo(targets, isWave){
+  // Skip animation when the change is below perceptual threshold (e.g. timestep
+  // rolls that barely move the distribution) to avoid incessant micro-animations.
+  const maxDelta = targets.reduce((m, t, i) => Math.max(m, Math.abs(t - legendValues[i])), 0);
+  if (maxDelta < 0.005) return;
+  const start = legendValues.slice();
+  const token = ++legendAnimToken;
+  const durationMs = 260;
+  const t0 = performance.now();
+  const step = now => {
+    if (token !== legendAnimToken) return;
+    const u = Math.min(1, (now - t0) / durationMs);
+    const eased = 1 - Math.pow(1 - u, 3);
+    legendValues = start.map((s, i) => s + (targets[i] - s) * eased);
+    legendEls.l0.textContent = formatLegendValue(legendValues[0], isWave, false);
+    legendEls.l1.textContent = formatLegendValue(legendValues[1], isWave, false);
+    legendEls.l2.textContent = formatLegendValue(legendValues[2], isWave, false);
+    legendEls.l3.textContent = formatLegendValue(legendValues[3], isWave, false);
+    legendEls.l4.textContent = formatLegendValue(legendValues[4], isWave, false);
+    legendEls.l5.textContent = formatLegendValue(legendValues[5], isWave, true);
+    if (u < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function updateLegendForField(){
+  const isWave = activeField === 'wave';
+  setLegendGradient(isWave);
+  if (isWave) {
+    // Use live data-driven Hs stats for the legend ticks (same 2σ stretch as shader)
+    const lo = speedStatsDisplayed.hs.lo;
+    const r  = speedStatsDisplayed.hs.range;
+    const targets = [lo, lo + r*0.2, lo + r*0.4, lo + r*0.6, lo + r*0.8, lo + r];
+    legendEls.title.textContent = 'Sig. Wave Height';
+    legendEls.unit.textContent  = 'm';
+    animateLegendTo(targets, false);
+  } else {
+    const stats = speedStats.wind;
+    const lo = Math.max(0, stats.lo);
+    const r  = Math.max(0.001, stats.range);
+    const targets = [lo, lo + r * 0.2, lo + r * 0.4, lo + r * 0.6, lo + r * 0.8, lo + r];
+    legendEls.title.textContent = 'Wind Speed';
+    legendEls.unit.textContent  = 'm/s';
+    animateLegendTo(targets, false);
+  }
+}
+
+function destroyParticleTextures(){
+  for (let i = 0; i < 2; i++){
+    if (particleTex[i]) gl.deleteTexture(particleTex[i]);
+    if (particleFBO[i]) gl.deleteFramebuffer(particleFBO[i]);
+    particleTex[i] = null;
+    particleFBO[i] = null;
+  }
+}
+
+// ─── Field toggle ─────────────────────────────────────────────────────────
+function setField(field){
+  if (field === activeField) return;
+  activeField = field;
+  document.getElementById('btn-wind').classList.toggle('active', field === 'wind');
+  document.getElementById('btn-wave').classList.toggle('active', field === 'wave');
+  updateLegendForField();
+  // Reset trails so old-field streaks don't linger
+  clearTrailNext = true;
+  // Re-randomise particles so they don't carry stale positions from other field
+  destroyParticleTextures();
+  initParticleTextures();
+}
+
+function setGuidedMode(state){
+  guidedMode = !!state;
+  const btn = document.getElementById('btn-guided');
+  btn.classList.toggle('active', guidedMode);
+  btn.textContent = guidedMode ? 'Guided: On' : 'Guided: Off';
+}
+
+// ─── FPS tracking ────────────────────────────────────────────────────────────
+let fpsTimes=[]; let lastNow=performance.now();
+function trackFPS(){
+  const now=performance.now();
+  fpsTimes.push(1000/(now-lastNow)); lastNow=now;
+  if(fpsTimes.length>60)fpsTimes.shift();
+  if(fpsTimes.length%30===0){
+    const fps=fpsTimes.reduce((a,b)=>a+b,0)/fpsTimes.length;
+    document.getElementById('fps-value').textContent=Math.round(fps);
+    document.getElementById('particle-count').textContent=PARTICLE_RES*PARTICLE_RES;
+  }
+}
+
+// ─── Main load & render ──────────────────────────────────────────────────────
+let domainMin=[0,0], domainSpan=[1,1];
+let speedX=0, speedY=0;
+let clearTrailNext=false;
+
+// ── Update time-panel UI ─────────────────────────────────────────────────────
+function updateTimeUI(t){
+  const nT = meshData ? meshData.meta.n_times : 205;
+  document.getElementById('time-slider').value = t;
+  document.getElementById('time-step').textContent = `t ${t}/${nT-1}`;
+  const iso = (meshData && meshData.times) ? meshData.times[t] : '';
+  document.getElementById('time-label').textContent =
+    iso ? iso.replace('T',' ').replace('Z','') + ' UTC' : `step ${t}`;
+}
+
+function getStepHours(t){
+  if (!timeMs || !meshData) return 1;
+  const nT = meshData.meta.n_times;
+  const a = timeMs[((t % nT) + nT) % nT];
+  const b = timeMs[(((t + 1) % nT) + nT) % nT];
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 1;
+  let dtHours = (b - a) / 3600000;
+  // When b wraps before a (last step → first), dtHours is negative.
+  // Use the previous step's dt as a sensible proxy so the loop transition
+  // takes the same real time as any regular step (avoids a 4.75-hour freeze
+  // at t=204 when the 24*365 fallback was used).
+  if (dtHours <= 0) {
+    const aPrev = timeMs[((( t - 1) % nT) + nT) % nT];
+    const dtPrev = (a - aPrev) / 3600000;
+    dtHours = dtPrev > 0 ? dtPrev : 1;
+  }
+  return Math.max(1 / 60, dtHours);
+}
+
+// ── Build {windTex, waveTex, hsTex} GPU textures from a merged flow object ──────
+function buildTextureFromFlow(fd){
+  const windTex = buildFlowTexture(fd).tex;
+  let waveTex = null;
+  if (fd.u_wave && fd.v_wave) {
+    waveTex = buildFlowTexture({
+      lon: fd.lon, lat: fd.lat,
+      u: fd.u_wave,
+      v: fd.v_wave,
+      triangles: fd.triangles,
+    }).tex;
+  }
+  // Hs scalar texture: reuse flow-texture builder with dummy v=0 so the same
+  // mesh coverage mask applies consistently.  Only the R channel is sampled in the
+  // DRAW shader (wave_to_color(hs / 3.0)).
+  let hsTex = null;
+  if (fd.scalar && fd.scalar.length) {
+    const zeros = new Array(fd.scalar.length).fill(0);
+    hsTex = buildFlowTexture({
+      lon: fd.lon, lat: fd.lat,
+      u: fd.scalar,
+      v: zeros,
+      triangles: fd.triangles,
+    }).tex;
+  }
+  return { windTex, waveTex, hsTex };
+}
+
+// ── Merge a raw step JSON with the static mesh to form a complete flow object ─
+function mergeStep(stepJson){
+  return {
+    lon:    meshData.lon,
+    lat:    meshData.lat,
+    meta:   Object.assign({}, meshData.meta, stepJson.meta),
+    u:      stepJson.u,
+    v:      stepJson.v,
+    u_wave: stepJson.u_wave,
+    v_wave: stepJson.v_wave,
+    scalar: stepJson.scalar,
+    ...(meshData.triangles ? { triangles: meshData.triangles } : {}),
+  };
+}
+
+// ── Texture ring-buffer: fetch one timestep into cache (no-op if cached/in-flight) ─
+async function fetchIntoCache(t) {
+  const nT = meshData ? meshData.meta.n_times : 205;
+  t = ((t % nT) + nT) % nT;
+  if (texCache.has(t) || _fetchingSet.has(t)) return;
+  _fetchingSet.add(t);
+  try {
+    const res = await fetch(`./niue_flow_t${t}.json`);
+    if (!res.ok) return;
+    const fd  = mergeStep(await res.json());
+    const { windTex, waveTex, hsTex } = buildTextureFromFlow(fd);
+    // Evict oldest entry that is safely behind the playhead
+    if (texCache.size >= TEX_CACHE_SIZE) {
+      for (const [k, v] of texCache) {
+        const behind = ((currentTimeIdx - k) % nT + nT) % nT;
+        if (behind > LOOKAHEAD) {
+          if (v.windTex) gl.deleteTexture(v.windTex);
+          if (v.waveTex) gl.deleteTexture(v.waveTex);
+          if (v.hsTex)   gl.deleteTexture(v.hsTex);
+          texCache.delete(k);
+          break;
+        }
+      }
+    }
+    texCache.set(t, { windTex, waveTex, hsTex, flowData: fd });
+    // If this was the missing B slot, fill it immediately (eliminates freeze)
+    if (t === (currentTimeIdx + 1) % nT && windTexB === null) {
+      const entry = texCache.get(t);
+      windTexB = entry.windTex; waveTexB = entry.waveTex; hsTexB = entry.hsTex; flowDataB = entry.flowData;
+    }
+  } finally {
+    _fetchingSet.delete(t);
+  }
+}
+
+// Kick off LOOKAHEAD fetches ahead of fromT
+function prefetchAhead(fromT) {
+  const nT = meshData ? meshData.meta.n_times : 205;
+  for (let i = 1; i <= LOOKAHEAD; i++) fetchIntoCache((fromT + i) % nT);
+}
+
+// ── Hard jump to a specific timestep (slider scrub) ──────────────────────────
+let _loadingStep = false;
+let _pendingStep = null;
+async function switchTimestep(t){
+  if (_loadingStep) { _pendingStep = t; return; }
+  _loadingStep = true;
+  try {
+    const nT = meshData ? meshData.meta.n_times : 205;
+    t = ((t % nT) + nT) % nT;
+    currentTimeIdx = t;
+    const tB = (t + 1) % nT;
+
+    // Use cached textures whenever possible — avoids re-fetch on scrub
+    let entryA = texCache.get(t);
+    if (!entryA) {
+      const res = await fetch(`./niue_flow_t${t}.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status} loading t=${t}`);
+      const fd = mergeStep(await res.json());
+      const { windTex, waveTex, hsTex } = buildTextureFromFlow(fd);
+      texCache.set(t, { windTex, waveTex, hsTex, flowData: fd });
+      entryA = texCache.get(t);
+    }
+    // Cache owns textures — do NOT deleteTexture on old A/B here
+    windTexA = entryA.windTex; waveTexA = entryA.waveTex; hsTexA = entryA.hsTex; flowData = entryA.flowData;
+    texAlpha = 0;
+    recomputeSpeedStatsFromFlow(flowData);
+
+    const entryB = texCache.get(tB);
+    if (entryB) {
+      windTexB = entryB.windTex; waveTexB = entryB.waveTex; hsTexB = entryB.hsTex; flowDataB = entryB.flowData;
+    } else {
+      windTexB = null; waveTexB = null; hsTexB = null; flowDataB = null;
+      fetchIntoCache(tB);  // B will self-assign via fetchIntoCache when ready
+    }
+
+    prefetchAhead(t);
+    clearTrailNext = true;
+    destroyParticleTextures();
+    initParticleTextures();
+    updateTimeUI(t);
+  } finally {
+    _loadingStep = false;
+    if (_pendingStep !== null) {
+      const pending = _pendingStep;
+      _pendingStep = null;
+      switchTimestep(pending);
+    }
+  }
+}
+
+// ── Play / pause: render loop drives advance, no setInterval ─────────────────
+function setPlaying(state){
+  isPlaying = state;
+  document.getElementById('btn-playpause').textContent = isPlaying ? '⏸' : '▶';
+}
+
+function setPlaybackSpeed(mult){
+  playbackSpeed = mult;
+  const btn = document.getElementById('btn-speed');
+  if (btn) btn.textContent = `×${mult}`;
+}
+
+// ── Initial load: mesh + first two timesteps (A and B) ───────────────────────
+async function loadMesh(){
+  const mRes = await fetch('./niue_mesh.json');
+  if (!mRes.ok) throw new Error(`HTTP ${mRes.status} loading niue_mesh.json`);
+  meshData = await mRes.json();
+  timeMs = Array.isArray(meshData.times)
+    ? meshData.times.map(t => Date.parse(t))
+    : null;
+
+  buildBins(meshData);
+
+  const [minLon,maxLon] = finiteMinMax(meshData.lon);
+  const [minLat,maxLat] = finiteMinMax(meshData.lat);
+  domainMin  = [minLon, minLat];
+  domainSpan = [maxLon-minLon, maxLat-minLat];
+  initFlowBakeMesh(meshData);
+
+  const METERS_PER_DEGREE = 111320, FPS = 60.0;
+  const lat_c = (minLat + maxLat) / 2;
+  speedX = SPEED_FACTOR / (FPS * METERS_PER_DEGREE * Math.cos(lat_c * Math.PI / 180) * domainSpan[0]);
+  speedY = SPEED_FACTOR / (FPS * METERS_PER_DEGREE * domainSpan[1]);
+  waveSpeedX = speedX; waveSpeedY = speedY;
+
+  const nT = meshData.meta.n_times;
+  document.getElementById('time-slider').max = nT - 1;
+
+  // Load t=0 as A and t=1 as B in parallel for immediate interpolation
+  const [resA, resB] = await Promise.all([
+    fetch('./niue_flow_t0.json'),
+    fetch('./niue_flow_t1.json'),
+  ]);
+  if (!resA.ok) throw new Error(`HTTP ${resA.status} loading t=0`);
+  if (!resB.ok) throw new Error(`HTTP ${resB.status} loading t=1`);
+  const fdA = mergeStep(await resA.json());
+  const fdB = mergeStep(await resB.json());
+  const texA = buildTextureFromFlow(fdA);
+  const texB = buildTextureFromFlow(fdB);
+  // Seed the cache with the two initial timesteps
+  texCache.set(0, { windTex: texA.windTex, waveTex: texA.waveTex, hsTex: texA.hsTex, flowData: fdA });
+  texCache.set(1, { windTex: texB.windTex, waveTex: texB.waveTex, hsTex: texB.hsTex, flowData: fdB });
+  windTexA = texA.windTex;  waveTexA = texA.waveTex;  hsTexA = texA.hsTex;
+  windTexB = texB.windTex;  waveTexB = texB.waveTex;  hsTexB = texB.hsTex;
+  flowData = fdA; flowDataB = fdB; texAlpha = 0;
+  currentTimeIdx = 0;
+  updateTimeUI(0);
+  // Kick off background pre-fetch for the next LOOKAHEAD steps right away
+  prefetchAhead(0);
+
+  recomputeSpeedStatsFromFlow(flowData);
+  // Snap displayed stats to match computed targets so the very first rendered
+  // frame uses correct colours rather than interpolating from the {0, 35} defaults.
+  speedStatsDisplayed.wind = { ...speedStats.wind };
+  speedStatsDisplayed.wave = { ...speedStats.wave };
+  speedStatsDisplayed.hs   = { ...speedStats.hs   };
+  updateLegendForField();
+
+  hudLog(`${nT} timesteps | cubic temporal interpolation active | ${PARTICLE_RES*PARTICLE_RES} particles`);
+}
+
+// ── Recompute 2SD speed stretch from a new flow object (cheap, ~1ms) ─────────
+// Called whenever A←B rolls so colour and alpha scaling stays accurate
+// across timesteps that have different speed distributions.
+function recomputeSpeedStatsFromFlow(fd){
+  const calc = (uArr, vArr, fallback) => {
+    if (!uArr || !vArr || !uArr.length || !vArr.length) return fallback;
+    const speeds = [];
+    for (let i = 0; i < uArr.length; i++) {
+      const s = Math.hypot(uArr[i], vArr[i]);
+      if (Number.isFinite(s)) speeds.push(s);
+    }
+    if (speeds.length <= 10) return fallback;
+    const mean = speeds.reduce((a,b)=>a+b,0)/speeds.length;
+    const sigma = Math.sqrt(speeds.reduce((a,s)=>a+(s-mean)*(s-mean),0)/speeds.length);
+    return { lo: Math.max(0, mean - 2*sigma), range: Math.max(0.1, 4*sigma) };
+  };
+
+  speedStats.wind = calc(fd.u, fd.v, speedStats.wind);
+  speedStats.wave = calc(fd.u_wave, fd.v_wave, speedStats.wave);
+  // Hs: 1D scalar array — compute mean ± 2σ directly (no hypot needed)
+  if (fd.scalar && fd.scalar.length > 10) {
+    const vals = fd.scalar.filter(Number.isFinite);
+    const mean = vals.reduce((a,b) => a + b, 0) / vals.length;
+    const sigma = Math.sqrt(vals.reduce((a,s) => a + (s - mean) * (s - mean), 0) / vals.length);
+    speedStats.hs = { lo: Math.max(0, mean - 2 * sigma), range: Math.max(0.05, 4 * sigma) };
+  }
+  if (activeField === 'wind') {
+    hudLog(`Wind stretch: lo=${speedStats.wind.lo.toFixed(1)} range=${speedStats.wind.range.toFixed(1)} m/s`);
+  } else {
+    hudLog(`Wave stretch: lo=${speedStats.wave.lo.toFixed(1)} range=${speedStats.wave.range.toFixed(1)} W/m`);
+  }
+  updateLegendForField();
+}
+
+function getCachedFieldTexture(timeIdx, isWave){
+  if (!meshData) return null;
+  const nT = meshData.meta.n_times;
+  const idx = ((timeIdx % nT) + nT) % nT;
+  const entry = texCache.get(idx);
+  if (!entry) return null;
+  const tex = isWave ? entry.waveTex : entry.windTex;
+  return tex || null;
+}
+
+function computeFlowHotspot(fd, isWave){
+  const u = isWave ? fd.u_wave : fd.u;
+  const v = isWave ? fd.v_wave : fd.v;
+  if (!u || !v || !fd.lon || !fd.lat) return null;
+  let best = -Infinity, bestIdx = -1;
+  const stride = 3;
+  for (let i = 0; i < u.length; i += stride){
+    const s = Math.hypot(u[i], v[i]);
+    if (Number.isFinite(s) && s > best){
+      best = s;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0) return null;
+  return { lon: fd.lon[bestIdx], lat: fd.lat[bestIdx] };
+}
+
+function maybeRunGuidedCamera(nowMs){
+  if (!guidedMode || !isPlaying || !flowData) return;
+  if (nowMs - lastGuidedMoveMs < 9000) return;
+  if (nowMs - lastUserInteractMs < 5000) return;
+  const spot = computeFlowHotspot(flowData, activeField === 'wave');
+  if (!spot || !Number.isFinite(spot.lon) || !Number.isFinite(spot.lat)) return;
+  const targetZoom = Math.max(7.1, Math.min(9.4, map.getZoom() + (Math.random() * 0.6 - 0.3)));
+  map.easeTo({ center: [spot.lon, spot.lat], zoom: targetZoom, duration: 7000, essential: true });
+  lastGuidedMoveMs = nowMs;
+}
+
+// ─── Per-frame render ────────────────────────────────────────────────────────
+let randSeed  = 0;
+let frameCount = 0;  // monotonic counter; lower 2 bits select Halton TAA jitter table column
+
+function render(now){
+  requestAnimationFrame(render);
+  trackFPS();
+  const dtSec = Math.min(0.05, Math.max(0.001, (now - lastFrameMs) / 1000));
+  lastFrameMs = now;
+  const dtScale = dtSec * BASE_SIM_FPS;
+  const motionTarget = map.isMoving() ? 1 : 0;
+  cameraMotionBlend += (motionTarget - cameraMotionBlend) * Math.min(1, dtScale * 0.22);
+  maybeRunGuidedCamera(now);
+  maybeUpdateLOD(now);  // LOD: adjust particle resolution based on zoom + FPS
+
+  if (!windTexA) return;          // data still loading
+
+  const nT = meshData ? meshData.meta.n_times : 205;
+  const nextIdx = (currentTimeIdx + 1) % nT;
+  if (!windTexB && texCache.has(nextIdx)) {
+    const nextEntry = texCache.get(nextIdx);
+    windTexB = nextEntry.windTex;
+    waveTexB = nextEntry.waveTex;
+    hsTexB   = nextEntry.hsTex;
+    flowDataB = nextEntry.flowData;
+  } else if (!windTexB) {
+    fetchIntoCache(nextIdx);
+  }
+
+  // ── Temporal interpolation: advance alpha on real time and roll A→B ───────
+  if (isPlaying && windTexB) {
+    const stepDurationSec = (STEP_DURATION_SEC * getStepHours(currentTimeIdx)) / playbackSpeed;
+    texAlpha += dtSec / Math.max(0.01, stepDurationSec);
+    while (texAlpha >= 1.0) {
+      texAlpha -= 1.0;
+      // Roll: A ← B  (cache owns the GL textures — do NOT deleteTexture here)
+      windTexA = windTexB;  windTexB = null;
+      waveTexA = waveTexB;  waveTexB = null;
+      hsTexA   = hsTexB;    hsTexB   = null;
+      flowData = flowDataB; flowDataB = null;
+      recomputeSpeedStatsFromFlow(flowData);
+      currentTimeIdx = (currentTimeIdx + 1) % nT;
+      updateTimeUI(currentTimeIdx);
+      // Grab next B from cache immediately if already pre-fetched
+      const pendingB = (currentTimeIdx + 1) % nT;
+      const cached = texCache.get(pendingB);
+      if (cached && cached.windTex) {
+        windTexB = cached.windTex;
+        waveTexB = cached.waveTex;
+        hsTexB   = cached.hsTex;
+        flowDataB = cached.flowData;
+      } else {
+        fetchIntoCache(pendingB);
+      }
+      // Extend lookahead window from new position
+      prefetchAhead(currentTimeIdx);
+    }
+  }
+  // Smooth B-availability: ease bAlphaSmoothed toward 1 when windTexB is ready,
+  // and back toward 0 when it becomes null after a roll.  This prevents the
+  // hard safeAlpha=0 snap that makes particles visually lurch when B is fetching.
+  const bTarget = windTexB ? 1.0 : 0.0;
+  const bBlend  = 1.0 - Math.exp(-dtSec / 0.08);  // τ=80ms: fast-on, smooth-off
+  bAlphaSmoothed += (bTarget - bAlphaSmoothed) * bBlend;
+  const safeAlpha = texAlpha * bAlphaSmoothed;
+
+  // Smooth speed-stat transitions: lerp displayed stats toward computed target
+  // so the colour ramp doesn't snap at every A→B roll (τ ≈ 0.4s).
+  const sBlend = 1.0 - Math.exp(-dtSec / 0.4);
+  for (const field of ['wind', 'wave', 'hs']) {
+    speedStatsDisplayed[field].lo    += (speedStats[field].lo    - speedStatsDisplayed[field].lo)    * sBlend;
+    speedStatsDisplayed[field].range += (speedStats[field].range - speedStatsDisplayed[field].range) * sBlend;
+  }
+
+  const isWaveMode  = activeField === 'wave';
+  const activeTexA  = (isWaveMode && waveTexA) ? waveTexA : windTexA;
+  const activeTexB  = (isWaveMode && waveTexB) ? waveTexB : (activeTexA);
+  const activeTexM1 = getCachedFieldTexture(currentTimeIdx - 1, isWaveMode) || activeTexA;
+  const activeTexP2 = getCachedFieldTexture(currentTimeIdx + 2, isWaveMode) || activeTexB || activeTexA;
+  const activeSpdX  = isWaveMode ? waveSpeedX : speedX;
+  const activeSpdY  = isWaveMode ? waveSpeedY : speedY;
+  const activeStats = isWaveMode ? speedStatsDisplayed.wave : speedStatsDisplayed.wind;
+  const simScale = dtScale * (1.0 - 0.65 * cameraMotionBlend);
+  const fadeFrame = Math.pow(FADE_AMOUNT, dtScale * (1.0 + 4.0 * cameraMotionBlend));
+  const dropRateFrame = 1.0 - Math.pow(1.0 - DROP_RATE, dtScale);
+
+  const next = 1 - curr;
+
+  // ── 1. UPDATE: advance particle physics on GPU ────────────────────────────
+  gl.bindFramebuffer(gl.FRAMEBUFFER, particleFBO[next]);
+  gl.viewport(0, 0, PARTICLE_RES, PARTICLE_RES);
+  gl.useProgram(updateProg);
+  bindTex(0, particleTex[curr]); gl.uniform1i(uni(updateProg,'u_particles'), 0);
+  bindTex(1, activeTexM1);       gl.uniform1i(uni(updateProg,'u_wind_m1'),   1);
+  bindTex(2, activeTexA);        gl.uniform1i(uni(updateProg,'u_wind_0'),    2);
+  bindTex(3, activeTexB);        gl.uniform1i(uni(updateProg,'u_wind_p1'),   3);
+  bindTex(4, activeTexP2);       gl.uniform1i(uni(updateProg,'u_wind_p2'),   4);
+  gl.uniform1f(uni(updateProg,'u_alpha'),      safeAlpha);
+  randSeed   = (randSeed + RAND_SEED_INCREMENT) % RAND_SEED_MODULO;
+  frameCount = (frameCount + 1) & 0xFFFF;
+  gl.uniform1f(uni(updateProg,'u_rand_seed'),        randSeed);
+  gl.uniform1i(uni(updateProg,'u_frame'),            frameCount);
+  gl.uniform1f(uni(updateProg,'u_speed_decode'),     particleUseQuantized ? QUANTIZE_MAX_SPEED : 1.0);
+  gl.uniform1f(uni(updateProg,'u_speed_x'),   activeSpdX * simScale);
+  gl.uniform1f(uni(updateProg,'u_speed_y'),   activeSpdY * simScale);
+  gl.uniform1f(uni(updateProg,'u_drop_rate'),        dropRateFrame);
+  gl.uniform1f(uni(updateProg,'u_dt_scale'),         simScale);
+  gl.uniform1f(uni(updateProg,'u_normalize_vel'),     isWaveMode ? 1.0 : 0.0);
+  gl.uniform1f(uni(updateProg,'u_wave_speed_scale'),  WAVE_SPEED_SCALE);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // ── 2. DRAW LINES: render particle line segments to linesFBO ─────────────
+  if (clearTrailNext){
+    // Clear both trail buffers when map moves
+    for (let i=0;i<2;i++){
+      gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[i]);
+      gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    clearTrailNext = false;
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, linesFBO);
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  gl.useProgram(drawProg);
+  bindTex(0, particleTex[curr]); gl.uniform1i(uni(drawProg,'u_particles_prev'), 0);
+  bindTex(1, particleTex[next]); gl.uniform1i(uni(drawProg,'u_particles_curr'), 1);
+  gl.uniform1f(uni(drawProg,'u_particle_res'), PARTICLE_RES);
+  gl.uniform1f(uni(drawProg,'u_speed_lo'),     activeStats.lo);
+  gl.uniform1f(uni(drawProg,'u_speed_range'),  activeStats.range);
+  gl.uniform1f(uni(drawProg,'u_speed_decode'), particleUseQuantized ? QUANTIZE_MAX_SPEED : 1.0);
+  gl.uniform1f(uni(drawProg,'u_is_wave_mode'), isWaveMode ? 1.0 : 0.0);
+  // Hs texture bound at unit 2 (units 0+1 are particle prev/curr)
+  bindTex(2, hsTexA || windTexA); gl.uniform1i(uni(drawProg,'u_hs_tex'), 2);
+  gl.uniform1f(uni(drawProg,'u_hs_lo'),        speedStatsDisplayed.hs.lo);
+  gl.uniform1f(uni(drawProg,'u_hs_range'),     speedStatsDisplayed.hs.range);
+  gl.uniform2fv(uni(drawProg,'u_domain_min'),  domainMin);
+  gl.uniform2fv(uni(drawProg,'u_domain_span'), domainSpan);
+
+  const dpr = window.devicePixelRatio || 1;
+  const { worldSize, cx, cy } = getProjectionUniforms();
+  // Convert all units to device pixels to match the viewport and FBOs (W, H)
+  gl.uniform1f(uni(drawProg,'u_world_size'),   worldSize * dpr);
+  gl.uniform2f (uni(drawProg,'u_center_merc'), cx, cy);
+  gl.uniform2f (uni(drawProg,'u_canvas_size'), W, H);
+  gl.uniform1f(uni(drawProg,'u_line_width'),   LINE_WIDTH * dpr);
+
+  gl.bindVertexArray(drawVAO);
+  // Instanced draw: 9 local vertices per instance, N_PARTICLES instances.
+  // gl_VertexID ∈ [0,8] selects rect/arrowhead vertex; gl_InstanceID selects particle.
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 9, PARTICLE_RES * PARTICLE_RES);
+
+  gl.disable(gl.BLEND);
+
+  // ── 3. COMPOSITE: fade previous trail + blend in new lines ───────────────
+  gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[next]);
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(compositeProg);
+  bindTex(0, trailTex[curr]); gl.uniform1i(uni(compositeProg,'u_trail'), 0);
+  bindTex(1, linesTex);       gl.uniform1i(uni(compositeProg,'u_lines'), 1);
+  gl.uniform1f(uni(compositeProg,'u_fade'), fadeFrame);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  // Regenerate mipmap chain on the new trail so the display pass samples
+  // correctly when the map is at low zoom (trail downsampled significantly).
+  gl.bindTexture(gl.TEXTURE_2D, trailTex[next]);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+
+  // ── 4. DISPLAY: blit trail to canvas with alpha so map shows through ──────
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(displayProg);
+  bindTex(0, trailTex[next]); gl.uniform1i(uni(displayProg,'u_trail'), 0);
+  gl.uniform2f(uni(displayProg,'u_texel'), 1 / Math.max(W, 1), 1 / Math.max(H, 1));
+  gl.uniform1f(uni(displayProg,'u_aspect'), W / Math.max(H, 1));
+  // Bloom is more effective over a dark basemap — increase from 0.28 → 0.42.
+  // Vignette stays light; the dark ocean already provides natural edge framing.
+  gl.uniform1f(uni(displayProg,'u_vignette_strength'), 0.18);
+  gl.uniform1f(uni(displayProg,'u_bloom_strength'), 0.42);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.disable(gl.BLEND);
+
+  // Swap
+  curr = next;
+}
+
+// ─── Bootstrap ───────────────────────────────────────────────────────────────
+map.on('load', async () => {
+  hudLog('MapLibre map loaded');
+  resizeCanvas();
+  hudLog(`Canvas: ${W}x${H} px (CSS: ${window.innerWidth}x${window.innerHeight})`);
+  initParticleTextures();
+  initScreenTextures(W, H);
+  setupLegend();
+  updateLegendForField();
+  // Wire up field-toggle buttons — kept here rather than inline onclick so
+  // the handlers share the same closure scope as the rest of the app and are
+  // easy to test or replace without touching the HTML markup.
+  document.getElementById('btn-wind').addEventListener('click', () => setField('wind'));
+  document.getElementById('btn-wave').addEventListener('click', () => setField('wave'));
+  document.getElementById('btn-guided').addEventListener('click', () => setGuidedMode(!guidedMode));
+  setGuidedMode(false);
+  // Lock rotation/pitch so the manual Mercator projection stays accurate
+  map.dragRotate.disable();
+  map.touchZoomRotate.disableRotation();
+  map.setPitch(0);
+  map.setBearing(0);
+  // Soften wheel/touch zoom acceleration to reduce jumpy zoom perception.
+  if (map.scrollZoom && map.scrollZoom.setWheelZoomRate) {
+    map.scrollZoom.setWheelZoomRate(1 / 700);
+  }
+  if (map.scrollZoom && map.scrollZoom.setZoomRate) {
+    map.scrollZoom.setZoomRate(1 / 140);
+  }
+
+  try {
+    await loadMesh();
+    hudLog(`Wind data ready — ${PARTICLE_RES*PARTICLE_RES} particles`);
+  } catch(e) {
+    hud.innerHTML = _logs.slice(-6).join('<br>') + '<br>⚠ Error loading flow: ' + e.message;
+    console.error(e);
+    return;
+  }
+
+  // Wire up time slider
+  document.getElementById('time-slider').addEventListener('input', e => {
+    if (isPlaying) setPlaying(false);
+    switchTimestep(parseInt(e.target.value));
+  });
+  document.getElementById('btn-playpause').addEventListener('click', () => {
+    setPlaying(!isPlaying);
+  });
+  document.getElementById('btn-speed').addEventListener('click', () => {
+    const i = PLAYBACK_SPEEDS.indexOf(playbackSpeed);
+    setPlaybackSpeed(PLAYBACK_SPEEDS[(i + 1) % PLAYBACK_SPEEDS.length]);
+  });
+  setPlaybackSpeed(1);
+
+  // Track manual interaction for guided-camera cooldown.
+  const markClear = () => {
+    lastUserInteractMs = performance.now();
+  };
+  map.on('movestart',   markClear);
+  map.on('zoomstart',   markClear);
+  map.on('rotatestart', markClear);
+  map.on('pitchstart',  markClear);
+
+  // Hover tooltip via CPU IDW
+  map.on('mousemove', (e) => {
+    if (!flowData) return;
+    const isWave = activeField === 'wave' && flowData.u_wave;
+    const uArr = isWave ? flowData.u_wave : flowData.u;
+    const vArr = isWave ? flowData.v_wave : flowData.v;
+    const uv = sampleUV_IDW(e.lngLat.lng, e.lngLat.lat, 6, uArr, vArr);
+    if (uv) {
+      const sp = Math.hypot(uv.u, uv.v);
+      if (isWave) {
+        const wPrec = sp < 1 ? sp.toFixed(3) : sp.toFixed(1);
+        hud.innerHTML = `<strong>${wPrec} W/m</strong><br>
+          <span style="font-size:11px;opacity:0.8;">Wave energy transport — Lon: ${e.lngLat.lng.toFixed(3)} Lat: ${e.lngLat.lat.toFixed(3)}</span>`;
+      } else {
+        const kt = sp * 1.94384;
+        hud.innerHTML = `<strong>${sp.toFixed(1)} m/s</strong> (${kt.toFixed(1)} kt)<br>
+          <span style="font-size:11px;opacity:0.8;">Wind — Lon: ${e.lngLat.lng.toFixed(3)} Lat: ${e.lngLat.lat.toFixed(3)}</span>`;
+      }
+    } else {
+      hud.textContent = 'Outside data coverage';
+    }
+  });
+
+  lastFrameMs = performance.now();
+  lastUserInteractMs = lastFrameMs;
+  // Zoom-change listener: trigger LOD re-evaluation immediately on zoom
+  // so resolution adapts in real time rather than waiting 3 s.
+  map.on('zoom', () => {
+    _lastLodCheckMs = 0;  // force next maybeUpdateLOD() to evaluate immediately
+  });
+  requestAnimationFrame(render);
+  hudLog('Render loop started');
+});
+</script>
+</body>
+</html>

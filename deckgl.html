@@ -1,0 +1,1120 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Niue GPU Wind &amp; Wave — deck.gl edition</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob: data:;">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%234a90d9'/%3E%3C/svg%3E" />
+
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+  <!-- deck.gl 9.x full bundle: exposes global `deck` with Deck, Layer, etc. -->
+  <script src="https://unpkg.com/deck.gl@9.0.33/dist.min.js"></script>
+
+  <style>
+    html, body { margin:0; height:100%; background:#000; }
+    /* Two canvases, perfectly stacked: MapLibre behind, deck.gl on top */
+    #map         { position:absolute; inset:0; }
+    #deck-canvas { position:absolute; inset:0; pointer-events:none; }
+    .hud {
+      position:absolute; left:12px; top:12px;
+      background:rgba(0,0,0,0.55); color:#fff;
+      padding:10px 12px; border-radius:12px;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+      backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+      border:1px solid rgba(255,255,255,0.12);
+      box-shadow:0 10px 24px rgba(0,0,0,0.25);
+    }
+    #field-toggle {
+      position:absolute; right:12px; top:12px;
+      display:flex; gap:4px;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+    }
+    #field-toggle button {
+      padding:7px 14px; border:none; border-radius:10px; cursor:pointer;
+      background:rgba(30,30,30,0.65); color:#fff; transition:background 0.15s;
+      backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+      border:1px solid rgba(255,255,255,0.12);
+      box-shadow:0 10px 24px rgba(0,0,0,0.25);
+    }
+    #field-toggle button.active { background:rgba(255,255,255,0.25); font-weight:700; }
+    #field-toggle button:hover:not(.active){ background:rgba(255,255,255,0.1); }
+    #time-panel {
+      position:absolute; left:50%; transform:translateX(-50%); bottom:12px;
+      background:rgba(0,0,0,0.60); color:#fff;
+      padding:8px 16px; border-radius:12px; min-width:360px; user-select:none;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+      display:flex; align-items:center; gap:10px;
+      backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+      border:1px solid rgba(255,255,255,0.12);
+      box-shadow:0 10px 24px rgba(0,0,0,0.25);
+    }
+    @media(max-width:520px){ #time-panel{min-width:92vw;} #time-label{display:none;} }
+    #time-panel button {
+      background:rgba(255,255,255,0.15); color:#fff; border:none;
+      border-radius:8px; padding:4px 11px; cursor:pointer; font-size:16px; line-height:1.2;
+    }
+    #time-panel button:hover{ background:rgba(255,255,255,0.28); }
+    #time-slider { flex:1; cursor:pointer; accent-color:#4a90d9; }
+    #time-label  { min-width:160px; font-size:11px; text-align:right; opacity:0.9; white-space:nowrap; }
+    #time-step   { font-size:10px; opacity:0.6; min-width:44px; text-align:left; }
+    #deck-badge  {
+      position:absolute; right:12px; bottom:12px;
+      background:rgba(0,0,0,0.5); color:rgba(255,255,255,0.55);
+      padding:4px 10px; border-radius:8px;
+      font-family:monospace; font-size:11px;
+      backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="deck-canvas"></canvas>
+
+  <div class="hud" id="hud">Loading dataset…</div>
+  <div class="hud" id="fps-counter" style="top:60px;left:12px;font-family:monospace;font-size:12px;">
+    FPS: <span id="fps-value">--</span> | Particles: <span id="particle-count">--</span>
+  </div>
+
+  <div id="field-toggle">
+    <button id="btn-wind" class="active">Wind</button>
+    <button id="btn-wave">Wave Energy</button>
+  </div>
+
+  <div id="time-panel">
+    <button id="btn-playpause" title="Play/Pause">▶</button>
+    <input id="time-slider" type="range" min="0" max="204" value="0" step="1">
+    <span id="time-step">t 0/204</span>
+    <span id="time-label">Loading…</span>
+  </div>
+
+  <div class="hud" id="legend-container" style="top:auto;bottom:80px;left:12px;width:250px;">
+    <div style="margin-bottom:8px;font-weight:600;display:flex;justify-content:space-between;">
+      <span id="legend-title">Wind Speed</span><span id="legend-unit">m/s</span>
+    </div>
+    <div id="gradient-bar" style="height:12px;border-radius:6px;margin-bottom:4px;"></div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;opacity:0.8;">
+      <span>0</span><span id="legend-l1">3</span><span id="legend-l2">6</span>
+      <span id="legend-l3">12</span><span id="legend-l4">18</span><span id="legend-l5">30+</span>
+    </div>
+  </div>
+
+  <div id="deck-badge">deck.gl 9.x</div>
+
+<script>
+/* ============================================================
+   GPU WIND PARTICLE SYSTEM — deck.gl Layer + MapLibre GL
+   Architecture:
+     • WindParticleLayer extends deck.Layer
+       – initializeState(): compile shaders, alloc particle + trail FBOs
+       – updateState():     handle resize / field switch / viewport pan
+       – draw():            4-pass GPU render (update → lines → composite → display)
+       – finalizeState():   GL resource cleanup
+     • Deck instance with _animate:true drives continuous RAF rendering
+     • MapLibre handles basemap; viewState is synced bidirectionally
+     • Data loading / IDW rasterization / texture cache identical to index.html
+   ============================================================ */
+
+// ─── HUD logger ─────────────────────────────────────────────────────────────
+const hud = document.getElementById('hud');
+const _logs = [];
+function hudLog(msg, isError = false) {
+  console[isError ? 'error' : 'log']('[deckgl]', msg);
+  _logs.push((isError ? '⚠ ' : '✓ ') + msg);
+  hud.innerHTML = _logs.slice(-6).join('<br>');
+}
+window.onerror = (msg, src, line) => hudLog(`JS error L${line}: ${msg}`, true);
+window.addEventListener('unhandledrejection', e => hudLog(`Rejection: ${e.reason}`, true));
+
+hudLog('deck.gl edition starting…');
+
+// ─── Constants shared with shader templates ──────────────────────────────────
+const PARTICLE_RES     = 256;
+const WIND_RES         = 256;
+const SPEED_FACTOR     = 150;
+const BASE_SIM_FPS     = 60.0;
+const FADE_AMOUNT      = 0.97;
+const DROP_RATE        = 0.003;
+const MAX_AGE_FRAMES   = 160;
+const LINE_WIDTH       = 2.0;
+const WAVE_SPEED_SCALE = 35.0;
+const FRAMES_PER_STEP  = 120;
+const RAND_SEED_INC    = 0.01;
+const RAND_SEED_MOD    = 1000;
+const TEX_CACHE_SIZE   = 6;
+const LOOKAHEAD        = 4;
+
+// ─── Shader sources (identical to index.html) ────────────────────────────────
+const SRC_VERT_QUAD = `#version 300 es
+layout(location=0) in vec2 a_pos;
+out vec2 v_uv;
+void main(){ v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.,1.); }`;
+
+const SRC_FRAG_UPDATE = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles;
+uniform sampler2D u_wind_a;
+uniform sampler2D u_wind_b;
+uniform float u_alpha;
+uniform float u_rand_seed;
+uniform float u_speed_x;
+uniform float u_speed_y;
+uniform float u_drop_rate;
+uniform float u_dt_scale;
+uniform float u_normalize_vel;
+uniform float u_wave_speed_scale;
+out vec4 fragColor;
+
+float rand(vec2 co){
+  float t=dot(co+u_rand_seed,vec2(12.9898,78.233));
+  return fract(sin(t)*43758.5453);
+}
+vec2 sampleTex(sampler2D tex,vec2 uv){
+  vec2 ts=vec2(${WIND_RES}.);
+  vec2 px=uv*ts-0.5; vec2 fl=floor(px); vec2 fr=px-fl;
+  vec2 a=clamp((fl+vec2(0.5,0.5))/ts,0.,1.);
+  vec2 b=clamp((fl+vec2(1.5,0.5))/ts,0.,1.);
+  vec2 c=clamp((fl+vec2(0.5,1.5))/ts,0.,1.);
+  vec2 d=clamp((fl+vec2(1.5,1.5))/ts,0.,1.);
+  return mix(mix(texture(tex,a).rg,texture(tex,b).rg,fr.x),
+             mix(texture(tex,c).rg,texture(tex,d).rg,fr.x),fr.y);
+}
+vec2 sampleWind(vec2 uv){ return mix(sampleTex(u_wind_a,uv),sampleTex(u_wind_b,uv),u_alpha); }
+void main(){
+  ivec2 tx=ivec2(gl_FragCoord.xy);
+  vec4 st=texelFetch(u_particles,tx,0);
+  vec2 pos=st.rg; float age=st.b;
+  vec2 k1=sampleWind(pos);
+  vec2 k2=sampleWind(clamp(pos+0.5*vec2(k1.x*u_speed_x,k1.y*u_speed_y),0.,1.));
+  vec2 k3=sampleWind(clamp(pos+0.5*vec2(k2.x*u_speed_x,k2.y*u_speed_y),0.,1.));
+  vec2 k4=sampleWind(clamp(pos+vec2(k3.x*u_speed_x,k3.y*u_speed_y),0.,1.));
+  vec2 v4=(k1+2.*k2+2.*k3+k4)/6.;
+  float rawSpeed=length(v4);
+  vec2 vel=(u_normalize_vel>0.5&&rawSpeed>1e-6)?v4/rawSpeed*u_wave_speed_scale:v4;
+  float speed=rawSpeed;
+  pos+=vec2(vel.x*u_speed_x,vel.y*u_speed_y);
+  vec2 us=st.rg+u_rand_seed;
+  pos+=(vec2(rand(us+0.2),rand(us+0.3))-0.5)*0.0008;
+  age+=(1./float(${MAX_AGE_FRAMES}))*u_dt_scale;
+  float r=rand(us);
+  bool dead=age>=1.||pos.x<0.||pos.x>1.||pos.y<0.||pos.y>1.||r<u_drop_rate;
+  if(dead){pos=vec2(rand(us+0.1),rand(us+0.4));age=0.;speed=0.;}
+  fragColor=vec4(pos,age,speed);
+}`;
+
+const SRC_VERT_DRAW = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles_prev;
+uniform sampler2D u_particles_curr;
+uniform float u_particle_res;
+uniform float u_world_size;
+uniform vec2  u_center_merc;
+uniform vec2  u_canvas_size;
+uniform vec2  u_domain_min;
+uniform vec2  u_domain_span;
+uniform float u_line_width;
+uniform float u_speed_lo;
+uniform float u_speed_range;
+out vec3 v_color; out float v_alpha;
+const float PI=3.14159265358979;
+
+vec3 speed_to_color(float s){
+  vec3 c0=vec3(36,104,180)/255.,c1=vec3(69,162,196)/255.,c2=vec3(128,205,193)/255.,
+       c3=vec3(255,255,191)/255.,c4=vec3(254,174,97)/255.,c5=vec3(215,25,28)/255.,
+       c6=vec3(140,0,38)/255.;
+  if(s<3.)  return mix(c0,c1,s/3.);
+  if(s<6.)  return mix(c1,c2,(s-3.)/3.);
+  if(s<12.) return mix(c2,c3,(s-6.)/6.);
+  if(s<18.) return mix(c3,c4,(s-12.)/6.);
+  if(s<30.) return mix(c4,c5,(s-18.)/12.);
+  return mix(c5,c6,clamp((s-30.)/15.,0.,1.));
+}
+vec4 fetch(sampler2D tex,float idx){
+  float r=u_particle_res;
+  return texelFetch(tex,ivec2(int(mod(idx,r)),int(floor(idx/r))),0);
+}
+vec2 to_pixel(vec2 pn){
+  vec2 ll=pn*u_domain_span+u_domain_min;
+  float sl=sin(ll.y*PI/180.);
+  float mx=ll.x/360.+0.5;
+  float my=0.5-0.25*log((1.+sl)/(1.-sl))/PI;
+  return (vec2(mx,my)-u_center_merc)*u_world_size+u_canvas_size*0.5;
+}
+vec2 to_ndc(vec2 px){
+  return vec2(px.x/u_canvas_size.x*2.-1., 1.-px.y/u_canvas_size.y*2.);
+}
+
+void main(){
+  float vid=float(gl_VertexID);
+  float pidx=floor(vid/9.); float local=mod(vid,9.);
+  vec4 cs=fetch(u_particles_curr,pidx);
+  vec4 ps=fetch(u_particles_prev,pidx);
+  float age=cs.b; float speed=cs.a;
+  bool fresh=age<2./float(${MAX_AGE_FRAMES});
+  if(fresh){gl_Position=vec4(2.,2.,0.,1.);v_alpha=0.;v_color=vec3(0.);return;}
+  vec2 pxp=to_pixel(ps.rg); vec2 pxc=to_pixel(cs.rg);
+  vec2 seg=pxc-pxp; float slen=length(seg);
+  if(slen<0.05||slen>60.){gl_Position=vec4(2.,2.,0.,1.);v_alpha=0.;v_color=vec3(0.);return;}
+  vec2 along=seg/slen; vec2 perp=vec2(-along.y,along.x);
+  float hw=u_line_width*0.5;
+  float tc=clamp((speed-u_speed_lo)/max(u_speed_range,0.001),0.,1.);
+  v_color=speed_to_color(tc*42.);
+  float ta=tc;
+  if(local<6.){
+    vec2 base; float side;
+    if     (local<0.5){base=pxp;side=-1.;}
+    else if(local<1.5){base=pxp;side= 1.;}
+    else if(local<2.5){base=pxc;side= 1.;}
+    else if(local<3.5){base=pxp;side=-1.;}
+    else if(local<4.5){base=pxc;side= 1.;}
+    else              {base=pxc;side=-1.;}
+    gl_Position=vec4(to_ndc(base+perp*(hw*side)),0.,1.);
+    v_alpha=mix(0.35,0.95,ta)*(1.-age);
+  } else {
+    float al=local-6.;
+    float alen=u_line_width*3.5; float ahw=u_line_width*1.6;
+    vec2 off;
+    if     (al<0.5) off=along*alen;
+    else if(al<1.5) off=-along*alen*0.1+perp*ahw;
+    else            off=-along*alen*0.1-perp*ahw;
+    gl_Position=vec4(to_ndc(pxc+off),0.,1.);
+    v_color=clamp(v_color*1.2,0.,1.);
+    v_alpha=mix(0.55,1.,ta)*(1.-age*0.6);
+  }
+}`;
+
+const SRC_FRAG_DRAW = `#version 300 es
+precision mediump float;
+in vec3 v_color; in float v_alpha; out vec4 fragColor;
+void main(){
+  if(v_alpha<0.01) discard;
+  fragColor=vec4(v_color,v_alpha*0.80);
+}`;
+
+const SRC_FRAG_COMPOSITE = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail; uniform sampler2D u_lines; uniform float u_fade;
+in vec2 v_uv; out vec4 fragColor;
+void main(){
+  vec4 t=texture(u_trail,v_uv); vec4 l=texture(u_lines,v_uv);
+  t.rgb*=u_fade; t.a*=u_fade;
+  float ao=l.a+t.a*(1.-l.a);
+  if(ao<0.001){fragColor=vec4(0.);return;}
+  fragColor=vec4((l.rgb*l.a+t.rgb*t.a*(1.-l.a))/ao,ao);
+}`;
+
+const SRC_FRAG_DISPLAY = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail; in vec2 v_uv; out vec4 fragColor;
+void main(){ fragColor=texture(u_trail,v_uv); }`;
+
+// ─── Module-level animation state (read by layer each draw) ──────────────────
+// deck.gl layers are re-instantiated each frame if props change; we keep
+// heavyweight GPU state inside the layer (this.state) and volatile scalars
+// here so we can update them in the external RAF loop without prop diffing.
+let windTexA = null, windTexB = null;
+let waveTexA = null, waveTexB = null;
+let texAlpha = 0;
+let lastFrameMs = 0, cameraMotionBlend = 0;
+let flowData = null, flowDataB = null, meshData = null;
+let bins = null, binMeta = null;
+let speedLo = 0.0, speedRange = 35.0;
+let domainMin  = [0, 0], domainSpan = [1, 1];
+let speedX = 0, speedY = 0;
+let activeField = 'wind';
+let currentTimeIdx = 0;
+let isPlaying = false;
+let randSeed = 0;
+
+const texCache   = new Map();
+const _fetching  = new Set();
+
+// ─── GL helpers (stateless, accept gl as first arg) ──────────────────────────
+function compileShader(gl, type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    throw new Error('Shader:\n' + gl.getShaderInfoLog(s));
+  return s;
+}
+function linkProgram(gl, vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl, gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compileShader(gl, gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p, gl.LINK_STATUS))
+    throw new Error('Link: ' + gl.getProgramInfoLog(p));
+  return p;
+}
+function makeTex(gl, w, h, iFmt, fmt, type, data=null, filter=gl.LINEAR){
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, iFmt, w, h, 0, fmt, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function makeFBO(gl, tex){
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if(st !== gl.FRAMEBUFFER_COMPLETE) console.warn('FBO incomplete: 0x' + st.toString(16));
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return fbo;
+}
+function bindTex(gl, unit, tex){ gl.activeTexture(gl.TEXTURE0+unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
+function uni(gl, p, n){ return gl.getUniformLocation(p, n); }
+
+// ─── IDW helpers (CPU side, for tooltip + wind texture baking) ───────────────
+function finiteMinMax(arr){
+  let lo=Infinity, hi=-Infinity;
+  for(const x of arr){if(!Number.isFinite(x))continue;if(x<lo)lo=x;if(x>hi)hi=x;}
+  return [lo, hi];
+}
+function buildBins(flow){
+  if(!flow||!flow.lon||!flow.lat){bins=[];binMeta=null;return;}
+  const n=flow.lon.length;
+  const [mlx,mxx]=finiteMinMax(flow.lon);
+  const [mly,mxy]=finiteMinMax(flow.lat);
+  const sx=mxx-mlx, sy=mxy-mly;
+  if(sx<=0||sy<=0||!Number.isFinite(mlx)){bins=[];binMeta=null;return;}
+  const gx=120,gy=120,dx=sx/gx,dy=sy/gy;
+  const grid=Array.from({length:gx*gy},()=>[]);
+  const idx=(x,y)=>Math.max(0,Math.min(gy-1,Math.floor((y-mly)/dy)))*gx+Math.max(0,Math.min(gx-1,Math.floor((x-mlx)/dx)));
+  for(let i=0;i<n;i++){
+    const x=flow.lon[i],y=flow.lat[i];
+    if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+    grid[idx(x,y)].push(i);
+  }
+  bins=grid; binMeta={minLon:mlx,minLat:mly,gx,gy,dx,dy};
+}
+function sampleUV_IDW(lon,lat,k=6,uArr,vArr){
+  if(!binMeta||!bins)return null;
+  const uD=uArr||flowData.u, vD=vArr||flowData.v;
+  const{minLon,minLat,gx,gy,dx,dy}=binMeta;
+  const ix=Math.max(0,Math.min(gx-1,Math.floor((lon-minLon)/dx)));
+  const iy=Math.max(0,Math.min(gy-1,Math.floor((lat-minLat)/dy)));
+  const cands=[];
+  for(let oy=-1;oy<=1;oy++) for(let ox=-1;ox<=1;ox++){
+    const nx=ix+ox,ny=iy+oy;
+    if(nx<0||nx>=gx||ny<0||ny>=gy)continue;
+    for(const i of bins[ny*gx+nx]){
+      const d2=(flowData.lon[i]-lon)**2+(flowData.lat[i]-lat)**2;
+      cands.push([d2,i]);
+    }
+  }
+  if(!cands.length)return null;
+  cands.sort((a,b)=>a[0]-b[0]);
+  let ws=0,us=0,vs=0;
+  for(let c=0;c<Math.min(k,cands.length);c++){
+    const[d2,i]=cands[c];
+    const u=uD[i],v=vD[i];
+    if(!Number.isFinite(u)||!Number.isFinite(v))continue;
+    const w=1/Math.max(1e-12,Math.sqrt(d2));
+    us+=u*w;vs+=v*w;ws+=w;
+  }
+  return ws>0?{u:us/ws,v:vs/ws}:null;
+}
+
+// ─── Wind texture builder (accepts raw gl context) ────────────────────────────
+function buildWindTex(gl, flow, extFloatLin){
+  const GW=WIND_RES, GH=WIND_RES, n=flow.lon.length;
+  const [mlx,mxx]=finiteMinMax(flow.lon), [mly,mxy]=finiteMinMax(flow.lat);
+  const sx=mxx-mlx, sy=mxy-mly;
+  const gx=80, gy=80, bw=sx/gx, bh=sy/gy;
+  const clp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+  const grid=Array.from({length:gx*gy},()=>[]);
+  for(let i=0;i<n;i++){
+    const x=flow.lon[i],y=flow.lat[i];
+    if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+    const ix=clp(Math.floor((x-mlx)/bw),0,gx-1);
+    const iy=clp(Math.floor((y-mly)/bh),0,gy-1);
+    grid[iy*gx+ix].push(i);
+  }
+  const K=5, data=new Float32Array(GW*GH*2);
+  for(let row=0;row<GH;row++) for(let col=0;col<GW;col++){
+    const lon=mlx+(col+0.5)/GW*sx, lat=mly+(row+0.5)/GH*sy;
+    const ix0=clp(Math.floor((lon-mlx)/bw),0,gx-1);
+    const iy0=clp(Math.floor((lat-mly)/bh),0,gy-1);
+    const cands=[];
+    for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++){
+      const bx=ix0+dx, by=iy0+dy;
+      if(bx<0||bx>=gx||by<0||by>=gy)continue;
+      for(const i of grid[by*gx+bx]){
+        const ddx=flow.lon[i]-lon, ddy=flow.lat[i]-lat;
+        cands.push([ddx*ddx+ddy*ddy,i]);
+      }
+    }
+    cands.sort((a,b)=>a[0]-b[0]);
+    let wu=0,wv=0,ws=0;
+    for(let k=0;k<Math.min(K,cands.length);k++){
+      const[d2,i]=cands[k];
+      const u=flow.u[i],v=flow.v[i];
+      if(!Number.isFinite(u)||!Number.isFinite(v))continue;
+      const w=1/Math.max(1e-12,Math.sqrt(d2));
+      wu+=u*w;wv+=v*w;ws+=w;
+    }
+    const pi=(row*GW+col)*2;
+    if(ws>0){data[pi]=wu/ws; data[pi+1]=wv/ws;}
+  }
+  const filt=extFloatLin?gl.LINEAR:gl.NEAREST;
+  return makeTex(gl, GW, GH, gl.RG32F, gl.RG, gl.FLOAT, data, filt);
+}
+
+// ─── Speed stats recompute ───────────────────────────────────────────────────
+function recomputeSpeedStats(fd){
+  const speeds=[];
+  for(let i=0;i<fd.u.length;i++){const s=Math.hypot(fd.u[i],fd.v[i]);if(Number.isFinite(s))speeds.push(s);}
+  if(speeds.length>10){
+    const mean=speeds.reduce((a,b)=>a+b,0)/speeds.length;
+    const sigma=Math.sqrt(speeds.reduce((a,s)=>a+(s-mean)**2,0)/speeds.length);
+    speedLo=Math.max(0,mean-2*sigma);
+    speedRange=Math.max(0.1,4*sigma);
+  }
+}
+
+// ─── Merge step JSON with static mesh ────────────────────────────────────────
+function mergeStep(j){
+  if(!meshData){throw new Error('meshData not loaded');}
+  return {
+    lon:meshData.lon,lat:meshData.lat,
+    meta:Object.assign({},meshData.meta,j.meta),
+    u:j.u,v:j.v,u_wave:j.u_wave,v_wave:j.v_wave,scalar:j.scalar,
+    ...(meshData.triangles?{triangles:meshData.triangles}:{}),
+  };
+}
+
+// ─── Build wind + wave textures from a merged flow object ────────────────────
+// gl must be the same context the layer uses (initialized separately)
+let _gl = null; // set when layer initializes
+let _extFloatLin = false;
+function buildTexFromFlow(fd){
+  const windTex = buildWindTex(_gl, fd, _extFloatLin);
+  let waveTex = null;
+  if(fd.u_wave&&fd.v_wave){
+    let wmax=0;
+    for(let i=0;i<fd.u_wave.length;i++){const m=Math.hypot(fd.u_wave[i],fd.v_wave[i]);if(Number.isFinite(m))wmax=Math.max(wmax,m);}
+    const wsc=35/Math.max(wmax,1e-6);
+    waveTex=buildWindTex(_gl,{lon:fd.lon,lat:fd.lat,
+      u:fd.u_wave.map(x=>Number.isFinite(x)?x*wsc:x),
+      v:fd.v_wave.map(x=>Number.isFinite(x)?x*wsc:x),
+    },_extFloatLin);
+    fd._waveMax=wmax;
+  }
+  return {windTex,waveTex};
+}
+
+async function fetchIntoCache(t){
+  const nT=meshData?meshData.meta.n_times:205;
+  t=((t%nT)+nT)%nT;
+  if(texCache.has(t)||_fetching.has(t))return;
+  _fetching.add(t);
+  try{
+    const res=await fetch(`./niue_flow_t${t}.json`);
+    if(!res.ok)return;
+    const fd=mergeStep(await res.json());
+    const{windTex,waveTex}=buildTexFromFlow(fd);
+    if(texCache.size>=TEX_CACHE_SIZE){
+      for(const[k,v] of texCache){
+        const behind=((currentTimeIdx-k)%nT+nT)%nT;
+        if(behind>LOOKAHEAD){
+          // Only delete if textures are not currently in use
+          const windInUse = v.windTex===windTexA || v.windTex===windTexB;
+          const waveInUse = v.waveTex===waveTexA || v.waveTex===waveTexB;
+          if(!windInUse && !waveInUse){
+            if(v.windTex)_gl.deleteTexture(v.windTex);
+            if(v.waveTex)_gl.deleteTexture(v.waveTex);
+            texCache.delete(k); break;
+          }
+        }
+      }
+    }
+    texCache.set(t,{windTex,waveTex,flowData:fd});
+    if(t===(currentTimeIdx+1)%nT&&windTexB===null){
+      const e=texCache.get(t);
+      windTexB=e.windTex;waveTexB=e.waveTex;flowDataB=e.flowData;
+    }
+  }finally{_fetching.delete(t);}
+}
+function prefetchAhead(from){
+  const nT=meshData?meshData.meta.n_times:205;
+  for(let i=1;i<=LOOKAHEAD;i++)fetchIntoCache((from+i)%nT);
+}
+
+// ─── UI helpers ──────────────────────────────────────────────────────────────
+function updateTimeUI(t){
+  const nT=meshData?meshData.meta.n_times:205;
+  document.getElementById('time-slider').value=t;
+  document.getElementById('time-step').textContent=`t ${t}/${nT-1}`;
+  const iso=(meshData&&meshData.times)?meshData.times[t]:'';
+  document.getElementById('time-label').textContent=
+    iso?iso.replace('T',' ').replace('Z','') + ' UTC':`step ${t}`;
+}
+function setupLegend(){
+  const cs=[{s:0,c:[36,104,180]},{s:3,c:[69,162,196]},{s:6,c:[128,205,193]},
+            {s:12,c:[255,255,191]},{s:18,c:[254,174,97]},{s:30,c:[215,25,28]},{s:42,c:[140,0,38]}];
+  const stops=cs.map(e=>`rgb(${e.c.join(',')}) ${(e.s/42*100).toFixed(0)}%`).join(',');
+  document.getElementById('gradient-bar').style.background=`linear-gradient(to right,${stops})`;
+}
+function updateLegendForField(){
+  if(activeField==='wind'){
+    document.getElementById('legend-title').textContent='Wind Speed';
+    document.getElementById('legend-unit').textContent='m/s';
+    ['3','6','12','18','30+'].forEach((v,i)=>
+      document.getElementById(`legend-l${i+1}`).textContent=v);
+  } else {
+    const mx=(flowData&&flowData._waveMax)?flowData._waveMax:1;
+    const fmt=v=>v<0.01?v.toExponential(1):v.toFixed(v<1?2:0);
+    document.getElementById('legend-title').textContent='Wave Energy Transport';
+    document.getElementById('legend-unit').textContent='W/m';
+    const ticks=mx<10&&mx>0
+      ? [1,2,3,4,5].map(i=>{const lo=Math.max(mx*0.01,1e-4);return lo*Math.pow(mx/lo,i/5);})
+      : [2/35,10/35,15/35,25/35,1].map(f=>mx*f);
+    ticks.forEach((v,i)=>
+      document.getElementById(`legend-l${i+1}`).textContent=fmt(v)+(i===4?'+':''));
+  }
+}
+
+let fpsTimes=[],lastNow=performance.now();
+function trackFPS(){
+  const now=performance.now();
+  fpsTimes.push(1000/(now-lastNow));lastNow=now;
+  if(fpsTimes.length>60)fpsTimes.shift();
+  if(fpsTimes.length%30===0){
+    const fps=fpsTimes.reduce((a,b)=>a+b)/fpsTimes.length;
+    document.getElementById('fps-value').textContent=Math.round(fps);
+    document.getElementById('particle-count').textContent=PARTICLE_RES*PARTICLE_RES;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  WindParticleLayer — deck.gl custom Layer
+//  Lifecycle:
+//    initializeState()  → compile programs, alloc particle textures, setup VAOs
+//    updateState()      → resize screen FBOs, handle field/pan changes
+//    draw()             → 4-pass GPU render (no external RAF needed)
+//    finalizeState()    → delete all GL objects
+// ─────────────────────────────────────────────────────────────────────────────
+class WindParticleLayer extends deck.Layer {
+  // Layer identity and default props
+  static get layerName(){ return 'WindParticleLayer'; }
+
+  getShaders(){ return {}; } // no deck.gl managed shaders (we compile raw GLSL)
+
+  // ── initializeState: runs once when the layer is first added ─────────────
+  initializeState(){
+    const gl = this.context.gl;
+
+    // Expose GL context + float-linear extension to module scope for texture builders
+    _gl = gl;
+    gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('EXT_color_buffer_half_float');
+    _extFloatLin = !!gl.getExtension('OES_texture_float_linear');
+
+    const programs = {
+      update:    linkProgram(gl, SRC_VERT_QUAD, SRC_FRAG_UPDATE),
+      draw:      linkProgram(gl, SRC_VERT_DRAW, SRC_FRAG_DRAW),
+      composite: linkProgram(gl, SRC_VERT_QUAD, SRC_FRAG_COMPOSITE),
+      display:   linkProgram(gl, SRC_VERT_QUAD, SRC_FRAG_DISPLAY),
+    };
+    hudLog('All shaders compiled (deck.gl layer context)');
+
+    // Full-screen quad VAO
+    const quadVAO = gl.createVertexArray();
+    gl.bindVertexArray(quadVAO);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    // Empty VAO for draw pass (uses gl_VertexID only)
+    const drawVAO = gl.createVertexArray();
+
+    this.setState({
+      programs, quadVAO, drawVAO,
+      particleTex: [null,null], particleFBO: [null,null],
+      trailTex: [null,null], trailFBO: [null,null],
+      linesTex: null, linesFBO: null,
+      W: 0, H: 0,
+    });
+    // Plain instance properties for per-frame mutable state
+    // (avoids triggering updateState from within draw)
+    this._curr      = 0;
+    this._clearNext = false;
+    this._randSeed  = 0;
+
+    this._initParticles(gl);
+    this._curr      = 0;
+    this._clearNext = true;
+  }
+
+  _initParticles(gl){
+    const{particleTex,particleFBO}=this.state;
+    // Destroy old
+    for(let i=0;i<2;i++){
+      if(particleTex[i])gl.deleteTexture(particleTex[i]);
+      if(particleFBO[i])gl.deleteFramebuffer(particleFBO[i]);
+    }
+    const extF=!!gl.getExtension('EXT_color_buffer_float');
+    const fmt=extF?gl.RGBA32F:gl.RGBA16F, typ=extF?gl.FLOAT:gl.HALF_FLOAT;
+    const N=PARTICLE_RES*PARTICLE_RES, data=new Float32Array(N*4);
+    for(let p=0;p<N;p++){
+      data[p*4]=Math.random();data[p*4+1]=Math.random();
+      data[p*4+2]=Math.random();data[p*4+3]=0;
+    }
+    const pTex=[null,null], pFBO=[null,null];
+    for(let i=0;i<2;i++){
+      pTex[i]=makeTex(gl,PARTICLE_RES,PARTICLE_RES,fmt,gl.RGBA,typ,data.slice(),gl.NEAREST);
+      pFBO[i]=makeFBO(gl,pTex[i]);
+    }
+    this.setState({particleTex:pTex,particleFBO:pFBO});
+  }
+
+  // ── Allocate / re-allocate screen-sized textures ─────────────────────────
+  _initScreen(gl, W, H){
+    const{trailTex,trailFBO,linesTex,linesFBO}=this.state;
+    for(let i=0;i<2;i++){
+      if(trailTex[i])gl.deleteTexture(trailTex[i]);
+      if(trailFBO[i])gl.deleteFramebuffer(trailFBO[i]);
+    }
+    if(linesTex)gl.deleteTexture(linesTex);
+    if(linesFBO)gl.deleteFramebuffer(linesFBO);
+
+    const tTex=[null,null], tFBO=[null,null];
+    for(let i=0;i<2;i++){
+      tTex[i]=makeTex(gl,W,H,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,null,gl.LINEAR);
+      tFBO[i]=makeFBO(gl,tTex[i]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,tFBO[i]);
+      gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    }
+    const lTex=makeTex(gl,W,H,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,null,gl.NEAREST);
+    const lFBO=makeFBO(gl,lTex);
+    this.setState({trailTex:tTex,trailFBO:tFBO,linesTex:lTex,linesFBO:lFBO,W,H});
+    this._clearNext=true;
+  }
+
+  // ── updateState: called by deck.gl before draw when something changed ─────
+  updateState({oldProps,props,changeFlags}){
+    const gl = this.context.gl;
+    const vp = this.context.viewport;
+    const dpr = window.devicePixelRatio||1;
+    const W = Math.floor(vp.width*dpr);
+    const H = Math.floor(vp.height*dpr);
+
+    if(W!==this.state.W||H!==this.state.H){
+      this._initScreen(gl, W, H);
+    }
+    // Clear trails when field changes or forced reinit (e.g., timestep switch)
+    if((props.activeField!==oldProps.activeField&&oldProps.activeField!=null)||
+       (props._forceReinit!==oldProps._forceReinit&&props._forceReinit)){
+      this._clearNext=true;
+    }
+    // Re-init particles on field switch or forced reinit
+    if((props.activeField!==oldProps.activeField&&oldProps.activeField!=null)||
+       (props._forceReinit!==oldProps._forceReinit&&props._forceReinit)){
+      this._initParticles(gl);
+      this._curr=0;
+    }
+  }
+
+  // ── draw: the 4-pass GPU render, called every animation frame ─────────────
+  draw({uniforms}){
+    const gl = this.context.gl;
+    
+    // Frame timing for rate-independent animation
+    const now = performance.now();
+    const dtSec = lastFrameMs > 0 ? Math.min(0.05, Math.max(0.001, (now - lastFrameMs) / 1000)) : 1/60;
+    lastFrameMs = now;
+    const dtScale = dtSec * BASE_SIM_FPS;
+    const motionTarget = map.isMoving() ? 1 : 0;
+    cameraMotionBlend += (motionTarget - cameraMotionBlend) * Math.min(1, dtScale * 0.22);
+    const simScale = dtScale * (1.0 - 0.65 * cameraMotionBlend);
+    const fadeFrame = Math.pow(FADE_AMOUNT, dtScale * (1.0 + 4.0 * cameraMotionBlend));
+    const dropRateFrame = 1.0 - Math.pow(1.0 - DROP_RATE, dtScale);
+    
+    // Save deck.gl's render target FIRST, before we touch the framebuffer.
+    // deck.gl 9.x uses its own device framebuffer; restoring it ensures our
+    // display pass writes to the correct compositing target.
+    const savedFBO = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    trackFPS();
+
+    const{programs,quadVAO,drawVAO,particleTex,particleFBO,
+          trailTex,trailFBO,linesTex,linesFBO,W,H}=this.state;
+    let curr = this._curr || 0;
+    if(!W||!H||!windTexA){
+      if(!this._loggedSkip){
+        console.warn('[draw] Skipping draw:', {W,H,windTexA:!!windTexA,speedX,speedY});
+        this._loggedSkip=true;
+      }
+      return;
+    }
+    if(!this._drawCount) this._drawCount=0;
+    if(++this._drawCount===60){
+      console.log('[draw] Rendering OK - speedX:',speedX.toFixed(7),'speedY:',speedY.toFixed(7),'randSeed:',randSeed.toFixed(3));
+      this._drawCount=0;
+    }
+
+    const next=1-curr;
+    const isWave=activeField==='wave';
+    const texA=(isWave&&waveTexA)?waveTexA:windTexA;
+    const texB=(isWave&&waveTexB)?waveTexB:texA;
+    const safeAlpha=windTexB?texAlpha:0.0;
+    
+    // Safety check: ensure textures are valid before proceeding
+    if(!texA){
+      console.warn('[draw] texA is null, skipping frame');
+      return;
+    }
+
+    // ── 1. UPDATE ───────────────────────────────────────────────────────────
+    gl.bindFramebuffer(gl.FRAMEBUFFER, particleFBO[next]);
+    gl.viewport(0,0,PARTICLE_RES,PARTICLE_RES);
+    gl.useProgram(programs.update);
+    bindTex(gl,0,particleTex[curr]); gl.uniform1i(uni(gl,programs.update,'u_particles'),0);
+    bindTex(gl,1,texA);              gl.uniform1i(uni(gl,programs.update,'u_wind_a'),1);
+    bindTex(gl,2,texB);              gl.uniform1i(uni(gl,programs.update,'u_wind_b'),2);
+    gl.uniform1f(uni(gl,programs.update,'u_alpha'),       safeAlpha);
+    randSeed = (randSeed + RAND_SEED_INC) % RAND_SEED_MOD;
+    gl.uniform1f(uni(gl,programs.update,'u_rand_seed'),   randSeed);
+    gl.uniform1f(uni(gl,programs.update,'u_speed_x'),     speedX * simScale);
+    gl.uniform1f(uni(gl,programs.update,'u_speed_y'),     speedY * simScale);
+    gl.uniform1f(uni(gl,programs.update,'u_drop_rate'),   dropRateFrame);
+    gl.uniform1f(uni(gl,programs.update,'u_dt_scale'),    simScale);
+    gl.uniform1f(uni(gl,programs.update,'u_normalize_vel'),isWave?1.0:0.0);
+    gl.uniform1f(uni(gl,programs.update,'u_wave_speed_scale'),WAVE_SPEED_SCALE);
+    gl.bindVertexArray(quadVAO);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+
+    // ── 2. DRAW LINES ───────────────────────────────────────────────────────
+    if(this._clearNext){
+      for(let i=0;i<2;i++){
+        gl.bindFramebuffer(gl.FRAMEBUFFER,trailFBO[i]);
+        gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+      this._clearNext=false;
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER,linesFBO);
+    gl.viewport(0,0,W,H);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    gl.useProgram(programs.draw);
+    bindTex(gl,0,particleTex[curr]); gl.uniform1i(uni(gl,programs.draw,'u_particles_prev'),0);
+    bindTex(gl,1,particleTex[next]); gl.uniform1i(uni(gl,programs.draw,'u_particles_curr'),1);
+    gl.uniform1f(uni(gl,programs.draw,'u_particle_res'),PARTICLE_RES);
+    gl.uniform1f(uni(gl,programs.draw,'u_speed_lo'),    speedLo);
+    gl.uniform1f(uni(gl,programs.draw,'u_speed_range'), speedRange);
+    gl.uniform2fv(uni(gl,programs.draw,'u_domain_min'), domainMin);
+    gl.uniform2fv(uni(gl,programs.draw,'u_domain_span'),domainSpan);
+
+    // Projection uniforms from deck.gl's WebMercatorViewport
+    const vp = this.context.viewport;
+    const dpr = window.devicePixelRatio||1;
+    const zoom = vp.zoom;
+    const worldSize = 512*Math.pow(2,zoom);
+    const lng = vp.longitude, lat = vp.latitude;
+    const sinLat = Math.sin(lat*Math.PI/180);
+    const cx = lng/360+0.5;
+    const cy = 0.5-0.25*Math.log((1+sinLat)/(1-sinLat))/Math.PI;
+
+    gl.uniform1f(uni(gl,programs.draw,'u_world_size'),  worldSize*dpr);
+    gl.uniform2f (uni(gl,programs.draw,'u_center_merc'),cx,cy);
+    gl.uniform2f (uni(gl,programs.draw,'u_canvas_size'),W,H);
+    gl.uniform1f(uni(gl,programs.draw,'u_line_width'),  LINE_WIDTH*dpr);
+
+    gl.bindVertexArray(drawVAO);
+    gl.drawArrays(gl.TRIANGLES,0,PARTICLE_RES*PARTICLE_RES*9);
+    gl.disable(gl.BLEND);
+
+    // ── 3. COMPOSITE ────────────────────────────────────────────────────────
+    gl.bindFramebuffer(gl.FRAMEBUFFER,trailFBO[next]);
+    gl.viewport(0,0,W,H);
+    gl.useProgram(programs.composite);
+    bindTex(gl,0,trailTex[curr]); gl.uniform1i(uni(gl,programs.composite,'u_trail'),0);
+    bindTex(gl,1,linesTex);       gl.uniform1i(uni(gl,programs.composite,'u_lines'),1);
+    gl.uniform1f(uni(gl,programs.composite,'u_fade'),fadeFrame);
+    gl.bindVertexArray(quadVAO);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+
+    // ── 4. DISPLAY: blit trail onto deck.gl's compositing render target ────
+    // Restore the FBO that was active when draw() was entered (deck.gl's target).
+    gl.bindFramebuffer(gl.FRAMEBUFFER, savedFBO);
+    gl.viewport(0,0,W,H);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(programs.display);
+    bindTex(gl,0,trailTex[next]); gl.uniform1i(uni(gl,programs.display,'u_trail'),0);
+    gl.bindVertexArray(quadVAO);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    gl.disable(gl.BLEND);
+
+    this._curr=next;  // advance ping-pong without triggering updateState
+  }
+
+  // ── finalizeState: clean up all GL resources when layer is removed ─────────
+  finalizeState(){
+    const gl = this.context.gl;
+    const{programs,quadVAO,drawVAO,particleTex,particleFBO,
+          trailTex,trailFBO,linesTex,linesFBO}=this.state;
+    Object.values(programs).forEach(p=>gl.deleteProgram(p));
+    gl.deleteVertexArray(quadVAO);
+    gl.deleteVertexArray(drawVAO);
+    for(let i=0;i<2;i++){
+      if(particleTex[i])gl.deleteTexture(particleTex[i]);
+      if(particleFBO[i])gl.deleteFramebuffer(particleFBO[i]);
+      if(trailTex[i])gl.deleteTexture(trailTex[i]);
+      if(trailFBO[i])gl.deleteFramebuffer(trailFBO[i]);
+    }
+    if(linesTex)gl.deleteTexture(linesTex);
+    if(linesFBO)gl.deleteFramebuffer(linesFBO);
+  }
+}
+
+// ─── Map + Deck initialization ───────────────────────────────────────────────
+const INITIAL_VIEW = { longitude:-169.8, latitude:-19.0, zoom:8, pitch:0, bearing:0 };
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: {
+    version:8,
+    sources:{osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,attribution:'© OpenStreetMap contributors'}},
+    layers:[{id:'osm',type:'raster',source:'osm',minzoom:0,maxzoom:19}],
+  },
+  center: [INITIAL_VIEW.longitude, INITIAL_VIEW.latitude],
+  zoom: INITIAL_VIEW.zoom,
+  // Lock rotation and pitch so the manual Mercator projection stays accurate
+  dragRotate: false,
+  pitchWithRotate: false,
+  touchPitch: false,
+});
+map.touchZoomRotate.disableRotation();
+
+// deck.gl Deck — separate canvas overlaid on the map
+// _animate:true drives a continuous RAF loop calling draw() on all layers
+const deckInstance = new deck.Deck({
+  canvas: 'deck-canvas',
+  width: '100%',
+  height: '100%',
+  controller: false,   // MapLibre handles navigation
+  _animate: true,      // keep calling draw() every frame even if nothing changed
+  views: [new deck.MapView({id:'map'})],
+  initialViewState: INITIAL_VIEW,
+  onViewStateChange: ({viewState}) => {
+    // deck.gl → MapLibre sync (e.g. if we later enable deck.gl controller)
+    map.jumpTo({
+      center:[viewState.longitude,viewState.latitude],
+      zoom:viewState.zoom,
+      bearing:viewState.bearing,
+      pitch:viewState.pitch,
+    });
+  },
+  layers: [],
+});
+
+// MapLibre → deck.gl sync  (main navigation path: user drags the map)
+map.on('move', () => {
+  const {lng,lat}=map.getCenter();
+  deckInstance.setProps({
+    viewState:{
+      longitude:lng, latitude:lat,
+      zoom:map.getZoom(), bearing:map.getBearing(), pitch:map.getPitch(),
+      transitionDuration:0,
+    },
+  });
+});
+
+// ─── Animation state machine (outside layer, drives texAlpha advances) ────────
+// The layer reads windTexA/B and texAlpha from module scope each draw() call.
+// This loop only handles:  texAlpha increment, A←B roll, data prefetch, UI.
+function animAdvance(){
+  if(isPlaying&&windTexA&&windTexB){
+    texAlpha+=1.0/FRAMES_PER_STEP;
+    if(texAlpha>=1.0){
+      texAlpha=0.0;
+      windTexA=windTexB; windTexB=null;
+      waveTexA=waveTexB; waveTexB=null;
+      flowData=flowDataB; flowDataB=null;
+      if(flowData) recomputeSpeedStats(flowData);
+      const nT=meshData?meshData.meta.n_times:205;
+      currentTimeIdx=(currentTimeIdx+1)%nT;
+      updateTimeUI(currentTimeIdx);
+      const nextB=(currentTimeIdx+1)%nT;
+      const cached=texCache.get(nextB);
+      if(cached){windTexB=cached.windTex;waveTexB=cached.waveTex;flowDataB=cached.flowData;}
+      prefetchAhead(currentTimeIdx);
+    }
+  }
+}
+
+// Piggyback on deck.gl's _animate RAF: deck.gl doesn't expose a pre-draw hook,
+// so we use a lightweight wrapper that runs animAdvance before each render frame.
+// We override _onRendererInitialized to inject our hook… but that's complex.
+// Instead: use a separate RAF loop purely for state updates (no rendering cost).
+(function stateLoop(){
+  requestAnimationFrame(stateLoop);
+  animAdvance();
+})();
+
+// ─── Data loading ────────────────────────────────────────────────────────────
+let _loadingStep=false;
+async function switchTimestep(t){
+  if(_loadingStep)return; _loadingStep=true;
+  try{
+    const nT=meshData?meshData.meta.n_times:205;
+    t=((t%nT)+nT)%nT; currentTimeIdx=t;
+    const tB=(t+1)%nT;
+    let eA=texCache.get(t);
+    if(!eA){
+      const r=await fetch(`./niue_flow_t${t}.json`);
+      if(!r.ok)throw new Error(`HTTP ${r.status} t=${t}`);
+      const fd=mergeStep(await r.json());
+      const{windTex,waveTex}=buildTexFromFlow(fd);
+      texCache.set(t,{windTex,waveTex,flowData:fd}); eA=texCache.get(t);
+    }
+    windTexA=eA.windTex;waveTexA=eA.waveTex;flowData=eA.flowData;texAlpha=0;
+    const eB=texCache.get(tB);
+    if(eB){windTexB=eB.windTex;waveTexB=eB.waveTex;flowDataB=eB.flowData;}
+    else{windTexB=null;waveTexB=null;flowDataB=null;fetchIntoCache(tB);}
+    prefetchAhead(t);
+    updateTimeUI(t);
+    // Signal layer to clear trails + reinit particles on next updateState
+    deckInstance.setProps({layers:[new WindParticleLayer({
+      id:'particles', activeField, windTexA, windTexB, waveTexA, waveTexB,
+      texAlpha, speedLo, speedRange, domainMin, domainSpan, speedX, speedY,
+      _forceReinit: Date.now(),
+    })]});
+  }finally{_loadingStep=false;}
+}
+
+function setField(field){
+  if(field===activeField)return;
+  activeField=field;
+  document.getElementById('btn-wind').classList.toggle('active',field==='wind');
+  document.getElementById('btn-wave').classList.toggle('active',field==='wave');
+  updateLegendForField();
+  refreshLayer();
+}
+function setPlaying(s){
+  isPlaying=s;
+  document.getElementById('btn-playpause').textContent=s?'⏸':'▶';
+}
+
+// Rebuild the layer declaration to push new props into deck.gl
+function refreshLayer(){
+  deckInstance.setProps({layers:[new WindParticleLayer({
+    id:'particles', activeField, windTexA, windTexB, waveTexA, waveTexB,
+    texAlpha, speedLo, speedRange, domainMin, domainSpan, speedX, speedY,
+  })]});
+}
+
+// ─── Initial data load ────────────────────────────────────────────────────────
+map.on('load', async ()=>{
+  hudLog('MapLibre map loaded');
+  setupLegend(); updateLegendForField();
+
+  document.getElementById('btn-wind').addEventListener('click',()=>setField('wind'));
+  document.getElementById('btn-wave').addEventListener('click',()=>setField('wave'));
+  document.getElementById('btn-playpause').addEventListener('click',()=>setPlaying(!isPlaying));
+  document.getElementById('time-slider').addEventListener('input', e=>{
+    if(isPlaying)setPlaying(false);
+    switchTimestep(parseInt(e.target.value));
+  });
+  map.on('movestart',   ()=>{ /* clearNext handled by viewport change in updateState */ });
+  map.on('mousemove', e=>{
+    if(!flowData)return;
+    const isWave=activeField==='wave'&&flowData.u_wave;
+    const uArr=isWave?flowData.u_wave:flowData.u;
+    const vArr=isWave?flowData.v_wave:flowData.v;
+    const uv=sampleUV_IDW(e.lngLat.lng,e.lngLat.lat,6,uArr,vArr);
+    if(uv){
+      const sp=Math.hypot(uv.u,uv.v);
+      hud.innerHTML=isWave
+        ?`<strong>${sp<1?sp.toExponential(2):sp.toFixed(1)} W/m</strong><br><span style="font-size:11px;opacity:0.8;">Wave — ${e.lngLat.lng.toFixed(3)}, ${e.lngLat.lat.toFixed(3)}</span>`
+        :`<strong>${sp.toFixed(1)} m/s</strong> (${(sp*1.94384).toFixed(1)} kt)<br><span style="font-size:11px;opacity:0.8;">Wind — ${e.lngLat.lng.toFixed(3)}, ${e.lngLat.lat.toFixed(3)}</span>`;
+    } else { hud.textContent='Outside data coverage'; }
+  });
+
+  try{
+    hudLog('Loading mesh + t=0,1…');
+
+    // Create a placeholder layer immediately so deck.gl calls initializeState,
+    // which sets _gl.  We then wait for _gl before building any GL textures.
+    deckInstance.setProps({layers:[new WindParticleLayer({
+      id:'particles', activeField, windTexA:null, windTexB:null,
+      waveTexA:null, waveTexB:null, texAlpha:0,
+      speedLo:0, speedRange:35, domainMin:[0,0], domainSpan:[1,1],
+      speedX:0, speedY:0,
+    })]});
+    await waitForGL();
+    hudLog('GL context ready via deck.gl layer');
+
+    const mRes=await fetch('./niue_mesh.json');
+    if(!mRes.ok)throw new Error(`HTTP ${mRes.status} niue_mesh.json`);
+    meshData=await mRes.json();
+    buildBins(meshData);
+
+    const[mlx,mxx]=finiteMinMax(meshData.lon),[mly,mxy]=finiteMinMax(meshData.lat);
+    domainMin=[mlx,mly]; domainSpan=[mxx-mlx,mxy-mly];
+    const MPD=111320,FPS=60, latC=(mly+mxy)/2;
+    speedX=SPEED_FACTOR/(FPS*MPD*Math.cos(latC*Math.PI/180)*domainSpan[0]);
+    speedY=SPEED_FACTOR/(FPS*MPD*domainSpan[1]);
+
+    const nT=meshData.meta.n_times;
+    document.getElementById('time-slider').max=nT-1;
+
+    const[rA,rB]=await Promise.all([fetch('./niue_flow_t0.json'),fetch('./niue_flow_t1.json')]);
+    if(!rA.ok||!rB.ok)throw new Error('Failed loading t=0 or t=1');
+
+    const fdA=mergeStep(await rA.json()), fdB=mergeStep(await rB.json());
+    const tA=buildTexFromFlow(fdA), tB=buildTexFromFlow(fdB);
+    texCache.set(0,{windTex:tA.windTex,waveTex:tA.waveTex,flowData:fdA});
+    texCache.set(1,{windTex:tB.windTex,waveTex:tB.waveTex,flowData:fdB});
+    windTexA=tA.windTex; waveTexA=tA.waveTex;
+    windTexB=tB.windTex; waveTexB=tB.waveTex;
+    flowData=fdA; flowDataB=fdB; texAlpha=0;
+    currentTimeIdx=0; updateTimeUI(0);
+
+    recomputeSpeedStats(flowData);
+    hudLog(`Speed: lo=${speedLo.toFixed(1)} range=${speedRange.toFixed(1)} m/s`);
+
+    prefetchAhead(0);
+    hudLog(`${nT} timesteps | ${PARTICLE_RES*PARTICLE_RES} particles`);
+
+    // Create the particle layer — deck.gl will call initializeState on first render
+    refreshLayer();
+    setPlaying(true);
+    hudLog('WindParticleLayer added to deck.gl');
+    
+    // Debug check after initialization
+    setTimeout(() => {
+      console.log('[Debug] windTexA:', !!windTexA, 'waveTexA:', !!waveTexA);
+      console.log('[Debug] speedX:', speedX.toFixed(6), 'speedY:', speedY.toFixed(6));
+      console.log('[Debug] speedLo:', speedLo.toFixed(2), 'range:', speedRange.toFixed(2));
+      console.log('[Debug] randSeed:', randSeed);
+    }, 1500);
+  }catch(e){
+    hudLog('Error: '+e.message, true);
+    console.error(e);
+  }
+});
+
+// ── waitForGL: spin until deck.gl's initializeState has fired and set _gl ───
+// We avoid calling canvas.getContext() ourselves to not steal context creation
+// from deck.gl.  Instead we add a no-op placeholder layer first, which
+// causes deck.gl to call initializeState (→ sets _gl) on the next RAF tick.
+function waitForGL(){
+  return new Promise(resolve=>{
+    function check(){ if(_gl) resolve(); else setTimeout(check,16); }
+    check();
+  });
+}
+</script>
+</body>
+</html>

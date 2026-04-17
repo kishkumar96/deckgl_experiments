@@ -1,0 +1,768 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Niue Wind &amp; Wave — windjs canvas edition</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%234a90d9'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+
+  <style>
+    html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+    #map         { position:absolute; inset:0; }
+    #wind-canvas { position:absolute; inset:0; pointer-events:none; }
+    .hud {
+      position:absolute; left:12px; top:12px;
+      background:rgba(0,0,0,0.55); color:#fff;
+      padding:10px 12px; border-radius:12px;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+      backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+      border:1px solid rgba(255,255,255,0.12);
+      box-shadow:0 10px 24px rgba(0,0,0,0.25);
+      max-width:280px;
+    }
+    #field-toggle {
+      position:absolute; right:12px; top:12px;
+      display:flex; gap:4px;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+    }
+    #field-toggle button {
+      padding:7px 14px; border:none; border-radius:10px; cursor:pointer;
+      background:rgba(30,30,30,0.65); color:#fff; transition:background 0.15s;
+      backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+      border:1px solid rgba(255,255,255,0.12);
+      box-shadow:0 10px 24px rgba(0,0,0,0.25);
+    }
+    #field-toggle button.active { background:rgba(255,255,255,0.25); font-weight:700; }
+    #field-toggle button:hover:not(.active){ background:rgba(255,255,255,0.1); }
+    #time-panel {
+      position:absolute; left:50%; transform:translateX(-50%); bottom:12px;
+      background:rgba(0,0,0,0.60); color:#fff;
+      padding:8px 16px; border-radius:12px; min-width:360px; user-select:none;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+      display:flex; align-items:center; gap:10px;
+      backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+      border:1px solid rgba(255,255,255,0.12);
+      box-shadow:0 10px 24px rgba(0,0,0,0.25);
+    }
+    @media(max-width:520px){ #time-panel{min-width:92vw;} #time-label{display:none;} }
+    #time-panel button {
+      background:rgba(255,255,255,0.15); color:#fff; border:none;
+      border-radius:8px; padding:4px 11px; cursor:pointer; font-size:16px; line-height:1.2;
+    }
+    #time-panel button:hover{ background:rgba(255,255,255,0.28); }
+    #time-slider { flex:1; cursor:pointer; accent-color:#4a90d9; }
+    #time-label  { min-width:160px; font-size:11px; text-align:right; opacity:0.9; white-space:nowrap; }
+    #time-step   { font-size:10px; opacity:0.6; min-width:44px; text-align:left; }
+    #fps-counter {
+      position:absolute; left:12px; top:60px;
+      background:rgba(0,0,0,0.45); color:#fff;
+      padding:5px 10px; border-radius:8px;
+      font-family:monospace; font-size:12px;
+      backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+      border:1px solid rgba(255,255,255,0.10);
+    }
+    #legend-container {
+      position:absolute; left:12px; bottom:80px;
+      background:rgba(0,0,0,0.55); color:#fff;
+      padding:10px 12px; border-radius:12px; width:250px;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+      backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+      border:1px solid rgba(255,255,255,0.12);
+      box-shadow:0 10px 24px rgba(0,0,0,0.25);
+    }
+    #badge {
+      position:absolute; right:12px; bottom:12px;
+      background:rgba(0,0,0,0.5); color:rgba(255,255,255,0.55);
+      padding:4px 10px; border-radius:8px;
+      font-family:monospace; font-size:11px;
+      backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="wind-canvas"></canvas>
+
+  <div class="hud" id="hud">Loading dataset…</div>
+  <div id="fps-counter">FPS: <span id="fps-value">--</span> | Particles: <span id="particle-count">--</span></div>
+
+  <div id="field-toggle">
+    <button id="btn-wind" class="active">Wind</button>
+    <button id="btn-wave">Wave Energy</button>
+  </div>
+
+  <div id="time-panel">
+    <button id="btn-playpause" title="Play/Pause">▶</button>
+    <input id="time-slider" type="range" min="0" max="204" value="0" step="1">
+    <span id="time-step">t 0/204</span>
+    <span id="time-label">Loading…</span>
+  </div>
+
+  <div id="legend-container">
+    <div style="margin-bottom:8px;font-weight:600;display:flex;justify-content:space-between;">
+      <span id="legend-title">Wind Speed</span><span id="legend-unit">m/s</span>
+    </div>
+    <div id="gradient-bar" style="height:12px;border-radius:6px;margin-bottom:4px;"></div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;opacity:0.8;">
+      <span>0</span><span id="legend-l1">3</span><span id="legend-l2">6</span>
+      <span id="legend-l3">12</span><span id="legend-l4">18</span><span id="legend-l5">30+</span>
+    </div>
+  </div>
+
+  <div id="badge">windjs canvas</div>
+
+<script>
+/* ============================================================
+   WINDJS-STYLE CANVAS WIND PARTICLE SYSTEM + MapLibre GL
+   Architecture:
+     • WindJS class: pure canvas-2d particle-trail renderer
+       – Pre-computes a GRID_RES × GRID_RES IDW raster from scatter data
+       – Bilinear-interpolates that raster each frame for fast lookup
+       – Maintains N_PARTICLES (x,y,age,speed) on CPU
+       – Draws line segments with per-speed colour + fade trail
+     • Interpolation between two timestep fields (texAlpha blend)
+     • MapLibre GL basemap; canvas resizes to match map
+     • Same data files as deckgl.html (niue_mesh.json + niue_flow_tN.json)
+   ============================================================ */
+
+// ── HUD logger ───────────────────────────────────────────────────────────────
+const hud = document.getElementById('hud');
+const _logs = [];
+function hudLog(msg, isError = false) {
+  console[isError ? 'error' : 'log']('[windjs]', msg);
+  _logs.push((isError ? '⚠ ' : '✓ ') + msg);
+  hud.innerHTML = _logs.slice(-6).join('<br>');
+}
+window.onerror = (msg, src, line) => hudLog(`JS error L${line}: ${msg}`, true);
+window.addEventListener('unhandledrejection', e => hudLog(`Rejection: ${e.reason}`, true));
+hudLog('windjs canvas edition starting…');
+
+// ── Constants ────────────────────────────────────────────────────────────────
+const GRID_RES       = 256;   // pre-computed IDW raster resolution
+const N_PARTICLES    = 4000;  // number of canvas particles
+const MAX_AGE        = 140;   // frames before forced respawn
+
+const FADE_ALPHA     = 0.94;  // trail fade per frame (multiply alpha fill)
+const DROP_RATE      = 0.004; // probability of random respawn per frame
+const LINE_WIDTH     = 1.6;
+
+const FRAMES_PER_STEP = 120;  // animation frames between data timesteps
+const TEX_CACHE_SIZE  = 6;
+const LOOKAHEAD       = 4;
+const WAVE_SCALE      = 35.0; // normalise wave vectors to ~wind speed range
+const IDW_K           = 5;    // neighbours for IDW build
+const IDW_BINS        = 80;   // spatial bin grid size for IDW acceleration
+
+// ── Colour ramp (identical to deckgl.html) ───────────────────────────────────
+const COLOR_STOPS = [
+  { s:  0, c: [36, 104, 180] },
+  { s:  3, c: [69, 162, 196] },
+  { s:  6, c: [128, 205, 193] },
+  { s: 12, c: [255, 255, 191] },
+  { s: 18, c: [254, 174,  97] },
+  { s: 30, c: [215,  25,  28] },
+  { s: 42, c: [140,   0,  38] },
+];
+function speedToRGBA(speed, alpha) {
+  let interpolationFactor;
+  const n = COLOR_STOPS.length;
+  for (let i = 0; i < n - 1; i++) {
+    if (speed <= COLOR_STOPS[i + 1].s || i === n - 2) {
+      const a = COLOR_STOPS[i], b = COLOR_STOPS[i + 1];
+      interpolationFactor = (speed - a.s) / Math.max(b.s - a.s, 0.001);
+      interpolationFactor = Math.max(0, Math.min(1, interpolationFactor));
+      const r = Math.round(a.c[0] + (b.c[0] - a.c[0]) * interpolationFactor);
+      const g = Math.round(a.c[1] + (b.c[1] - a.c[1]) * interpolationFactor);
+      const bv= Math.round(a.c[2] + (b.c[2] - a.c[2]) * interpolationFactor);
+      return `rgba(${r},${g},${bv},${alpha.toFixed(3)})`;
+    }
+  }
+  return `rgba(140,0,38,${alpha.toFixed(3)})`;
+}
+
+// ── IDW raster builder ───────────────────────────────────────────────────────
+function buildIDWGrid(lon, lat, u, v, GW, GH) {
+  // spatial bin grid for acceleration
+  const n = lon.length;
+  let mlx = Infinity, mxx = -Infinity, mly = Infinity, mxy = -Infinity;
+  for (let i = 0; i < n; i++) {
+    if (!isFinite(lon[i]) || !isFinite(lat[i])) continue;
+    if (lon[i] < mlx) mlx = lon[i]; if (lon[i] > mxx) mxx = lon[i];
+    if (lat[i] < mly) mly = lat[i]; if (lat[i] > mxy) mxy = lat[i];
+  }
+  const sx = mxx - mlx, sy = mxy - mly;
+  if (sx <= 0 || sy <= 0) {
+    const data = new Float32Array(GW * GH * 2);
+    return { data, mlx, mxx, mly, mxy };
+  }
+
+  const GX = IDW_BINS, GY = IDW_BINS;
+  const bw = sx / GX, bh = sy / GY;
+  const grid = Array.from({ length: GX * GY }, () => []);
+  for (let i = 0; i < n; i++) {
+    if (!isFinite(lon[i]) || !isFinite(lat[i])) continue;
+    const ix = Math.max(0, Math.min(GX - 1, Math.floor((lon[i] - mlx) / bw)));
+    const iy = Math.max(0, Math.min(GY - 1, Math.floor((lat[i] - mly) / bh)));
+    grid[iy * GX + ix].push(i);
+  }
+  const data = new Float32Array(GW * GH * 2);
+  for (let row = 0; row < GH; row++) {
+    for (let col = 0; col < GW; col++) {
+      const lo = mlx + (col + 0.5) / GW * sx;
+      const la = mly + (row + 0.5) / GH * sy;
+      const ix0 = Math.max(0, Math.min(GX - 1, Math.floor((lo - mlx) / bw)));
+      const iy0 = Math.max(0, Math.min(GY - 1, Math.floor((la - mly) / bh)));
+      const cands = [];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const bx = ix0 + dx, by = iy0 + dy;
+        if (bx < 0 || bx >= GX || by < 0 || by >= GY) continue;
+        for (const i of grid[by * GX + bx]) {
+          const ddx = lon[i] - lo, ddy = lat[i] - la;
+          cands.push([ddx * ddx + ddy * ddy, i]);
+        }
+      }
+      cands.sort((a, b) => a[0] - b[0]);
+      let wu = 0, wv = 0, ws = 0;
+      for (let k = 0; k < Math.min(IDW_K, cands.length); k++) {
+        const [d2, i] = cands[k];
+        if (!isFinite(u[i]) || !isFinite(v[i])) continue;
+        const w = 1 / Math.max(1e-12, Math.sqrt(d2));
+        wu += u[i] * w; wv += v[i] * w; ws += w;
+      }
+      const pi = (row * GW + col) * 2;
+      if (ws > 0) { data[pi] = wu / ws; data[pi + 1] = wv / ws; }
+    }
+  }
+  return { data, mlx, mxx, mly, mxy };
+}
+
+// Bilinear sample from GRID_RES grid  (uv ∈ [0,1]²)
+function sampleGrid(grid, uv) {
+  const GW = GRID_RES, GH = GRID_RES;
+  const px = uv[0] * GW - 0.5, py = uv[1] * GH - 0.5;
+  const x0 = Math.max(0, Math.min(GW - 2, Math.floor(px)));
+  const y0 = Math.max(0, Math.min(GH - 2, Math.floor(py)));
+  const fx = px - x0, fy = py - y0;
+  const r = (x, y) => { const i = (y * GW + x) * 2; return [grid[i], grid[i + 1]]; };
+  const [u00, v00] = r(x0, y0), [u10, v10] = r(x0 + 1, y0);
+  const [u01, v01] = r(x0, y0 + 1), [u11, v11] = r(x0 + 1, y0 + 1);
+  const uvMix = (a, b, c, d) => a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy;
+  return [uvMix(u00, u10, u01, u11), uvMix(v00, v10, v01, v11)];
+}
+
+// Blend two grids by alpha
+function sampleBlended(gridA, gridB, alpha, uv) {
+  const [ua, va] = sampleGrid(gridA, uv);
+  const [ub, vb] = sampleGrid(gridB, uv);
+  return [ua + (ub - ua) * alpha, va + (vb - va) * alpha];
+}
+
+// ── Module-level state ───────────────────────────────────────────────────────
+let meshData = null;
+let flowData = null, flowDataB = null;
+let gridA = null, gridB = null;        // Float32Array IDW rasters
+let waveGridA = null, waveGridB = null;
+let domainMin = [0, 0], domainSpan = [1, 1];
+let speedX = 0, speedY = 0;
+let texAlpha = 0;
+let activeField = 'wind';
+let currentTimeIdx = 0;
+let isPlaying = false;
+let speedLo = 0, speedRange = 35;
+
+const texCache  = new Map();
+const _fetching = new Set();
+
+// IDW for tooltip (reuse mesh bins)
+let bins = null, binMeta = null;
+function buildBins(flow) {
+  const n = flow.lon.length;
+  let mlx = Infinity, mxx = -Infinity, mly = Infinity, mxy = -Infinity;
+  for (const x of flow.lon) { if (!isFinite(x)) continue; if (x < mlx) mlx = x; if (x > mxx) mxx = x; }
+  for (const y of flow.lat) { if (!isFinite(y)) continue; if (y < mly) mly = y; if (y > mxy) mxy = y; }
+  const sx = mxx - mlx, sy = mxy - mly;
+  if (sx <= 0 || sy <= 0) { bins = []; binMeta = null; return; }
+  const GX = 120, GY = 120, dx = sx / GX, dy = sy / GY;
+  const grid = Array.from({ length: GX * GY }, () => []);
+  for (let i = 0; i < n; i++) {
+    const x = flow.lon[i], y = flow.lat[i];
+    if (!isFinite(x) || !isFinite(y)) continue;
+    const ix = Math.max(0, Math.min(GX - 1, Math.floor((x - mlx) / dx)));
+    const iy = Math.max(0, Math.min(GY - 1, Math.floor((y - mly) / dy)));
+    grid[iy * GX + ix].push(i);
+  }
+  bins = grid; binMeta = { minLon: mlx, minLat: mly, gx: GX, gy: GY, dx, dy };
+}
+function sampleUV_IDW(lon, lat, k = 6, uArr, vArr) {
+  if (!binMeta || !bins) return null;
+  const { minLon, minLat, gx, gy, dx, dy } = binMeta;
+  const ix = Math.max(0, Math.min(gx - 1, Math.floor((lon - minLon) / dx)));
+  const iy = Math.max(0, Math.min(gy - 1, Math.floor((lat - minLat) / dy)));
+  const cands = [];
+  for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+    const nx = ix + ox, ny = iy + oy;
+    if (nx < 0 || nx >= gx || ny < 0 || ny >= gy) continue;
+    for (const i of bins[ny * gx + nx]) {
+      const d2 = (flowData.lon[i] - lon) ** 2 + (flowData.lat[i] - lat) ** 2;
+      cands.push([d2, i]);
+    }
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => a[0] - b[0]);
+  let ws = 0, us = 0, vs = 0;
+  for (let c = 0; c < Math.min(k, cands.length); c++) {
+    const [d2, i] = cands[c];
+    const u = uArr[i], v = vArr[i];
+    if (!isFinite(u) || !isFinite(v)) continue;
+    const w = 1 / Math.max(1e-12, Math.sqrt(d2));
+    us += u * w; vs += v * w; ws += w;
+  }
+  return ws > 0 ? { u: us / ws, v: vs / ws } : null;
+}
+
+function recomputeSpeedStats(fd) {
+  const speeds = [];
+  for (let i = 0; i < fd.u.length; i++) {
+    const s = Math.hypot(fd.u[i], fd.v[i]);
+    if (isFinite(s)) speeds.push(s);
+  }
+  if (speeds.length > 10) {
+    const mean = speeds.reduce((a, b) => a + b, 0) / speeds.length;
+    const sigma = Math.sqrt(speeds.reduce((a, s) => a + (s - mean) ** 2, 0) / speeds.length);
+    speedLo = Math.max(0, mean - 2 * sigma);
+    speedRange = Math.max(0.1, 4 * sigma);
+  }
+}
+
+// ── Process a loaded step JSON + mesh into IDW grids ─────────────────────────
+function mergeStep(j) {
+  return {
+    lon: meshData.lon, lat: meshData.lat,
+    meta: Object.assign({}, meshData.meta, j.meta),
+    u: j.u, v: j.v, u_wave: j.u_wave, v_wave: j.v_wave, scalar: j.scalar,
+    ...(meshData.triangles ? { triangles: meshData.triangles } : {}),
+  };
+}
+
+function buildGridsFromFlow(fd) {
+  const wi = buildIDWGrid(fd.lon, fd.lat, fd.u, fd.v, GRID_RES, GRID_RES);
+  let wv = null;
+  if (fd.u_wave && fd.v_wave) {
+    let wmax = 0;
+    for (let i = 0; i < fd.u_wave.length; i++) {
+      const m = Math.hypot(fd.u_wave[i], fd.v_wave[i]);
+      if (isFinite(m)) wmax = Math.max(wmax, m);
+    }
+    const wsc = WAVE_SCALE / Math.max(wmax, 1e-6);
+    wv = buildIDWGrid(fd.lon, fd.lat,
+      fd.u_wave.map(x => isFinite(x) ? x * wsc : x),
+      fd.v_wave.map(x => isFinite(x) ? x * wsc : x),
+      GRID_RES, GRID_RES);
+    fd._waveMax = wmax;
+  }
+  return { windGrid: wi, waveGrid: wv };
+}
+
+// ── Cache helpers ─────────────────────────────────────────────────────────────
+async function fetchIntoCache(t) {
+  const nT = meshData ? meshData.meta.n_times : 205;
+  t = ((t % nT) + nT) % nT;
+  if (texCache.has(t) || _fetching.has(t)) return;
+  _fetching.add(t);
+  try {
+    const res = await fetch(`./niue_flow_t${t}.json`);
+    if (!res.ok) return;
+    const fd = mergeStep(await res.json());
+    const { windGrid, waveGrid } = buildGridsFromFlow(fd);
+    if (texCache.size >= TEX_CACHE_SIZE) {
+      for (const [k] of texCache) {
+        const behind = ((currentTimeIdx - k) % nT + nT) % nT;
+        if (behind > LOOKAHEAD) { texCache.delete(k); break; }
+      }
+    }
+    texCache.set(t, { windGrid, waveGrid, flowData: fd });
+    if (t === (currentTimeIdx + 1) % nT && gridB === null) {
+      const e = texCache.get(t);
+      gridB = e.windGrid; waveGridB = e.waveGrid; flowDataB = e.flowData;
+    }
+  } finally { _fetching.delete(t); }
+}
+function prefetchAhead(from) {
+  const nT = meshData ? meshData.meta.n_times : 205;
+  for (let i = 1; i <= LOOKAHEAD; i++) fetchIntoCache((from + i) % nT);
+}
+
+// ── WindJS class — canvas 2-D particle renderer ──────────────────────────────
+class WindJS {
+  constructor(canvas, map) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.map = map;
+    this.particles = [];
+    this.W = 0; this.H = 0;
+    // Offscreen canvas holds the persistent trail; main canvas stays transparent
+    this._trailCanvas = document.createElement('canvas');
+    this._trailCtx = this._trailCanvas.getContext('2d');
+    this._initParticles();
+    this._animFrame = null;
+    this._lastFPS = performance.now();
+    this._fpsAccum = [];
+    this._running = false;
+    this._fieldDirty = false;  // clear trails on next frame
+    this._domainMin = [0, 0]; this._domainSpan = [1, 1];
+  }
+
+  _initParticles() {
+    this.particles = Array.from({ length: N_PARTICLES }, () => ({
+      x: Math.random(),   // normalised UV [0,1] in domain
+      y: Math.random(),
+      age: Math.floor(Math.random() * MAX_AGE),
+      speed: 0,
+    }));
+  }
+
+  resize(W, H) {
+    if (W === this.W && H === this.H) return;
+    this.W = this.canvas.width  = this._trailCanvas.width  = W;
+    this.H = this.canvas.height = this._trailCanvas.height = H;
+    this._fieldDirty = true;
+  }
+
+  notifyFieldChange() { this._fieldDirty = true; this._initParticles(); }
+
+  // Convert domain UV [0,1]² → canvas pixel
+  _toPixel(x, y) {
+    const [mlx, mly] = this._domainMin;
+    const [sx, sy]   = this._domainSpan;
+    const lon = mlx + x * sx;
+    const lat = mly + y * sy;
+    return this.map.project([lon, lat]);
+  }
+
+  // Render one animation frame
+  _frame() {
+    if (!this._running) return;
+    this._animFrame = requestAnimationFrame(() => this._frame());
+
+    const ctx = this.ctx;
+    const W = this.W, H = this.H;
+    if (!W || !H || !gridA) {
+      ctx.clearRect(0, 0, W, H);
+      return;
+    }
+
+    // FPS tracking
+    const now = performance.now();
+    this._fpsAccum.push(1000 / (now - this._lastFPS));
+    this._lastFPS = now;
+    if (this._fpsAccum.length > 60) this._fpsAccum.shift();
+    if (this._fpsAccum.length % 30 === 0) {
+      const fps = this._fpsAccum.reduce((a, b) => a + b) / this._fpsAccum.length;
+      document.getElementById('fps-value').textContent = Math.round(fps);
+      document.getElementById('particle-count').textContent = N_PARTICLES;
+    }
+
+    const tCtx = this._trailCtx;
+
+    if (this._fieldDirty) {
+      // Wipe the offscreen trail canvas; leave main canvas transparent
+      tCtx.clearRect(0, 0, W, H);
+      this._fieldDirty = false;
+    } else {
+      // Fade old trails by drawing them back with reduced alpha
+      // Use 'copy' composite so we replace rather than accumulate
+      tCtx.globalCompositeOperation = 'copy';
+      tCtx.globalAlpha = FADE_ALPHA;
+      tCtx.drawImage(this._trailCanvas, 0, 0);
+      tCtx.globalAlpha = 1;
+      tCtx.globalCompositeOperation = 'source-over';
+    }
+
+    const isWave = activeField === 'wave';
+    const gA = (isWave && waveGridA) ? waveGridA : gridA;
+    const gB = (isWave && waveGridB) ? waveGridB : gA;
+    const alpha = gridB ? texAlpha : 0;
+
+    // Draw new particle line segments onto the offscreen trail canvas
+    tCtx.lineWidth = LINE_WIDTH;
+    for (const p of this.particles) {
+      // Sample blended wind field
+      const [u, v] = sampleBlended(gA.data, gB.data, alpha, [p.x, p.y]);
+      p.speed = Math.hypot(u, v);
+
+      // Move in UV space (scale by speedX/Y computed from domain)
+      const nx = p.x + u * speedX;
+      const ny = p.y + v * speedY;
+
+      // Check bounds and age
+      const outOfBounds = nx < 0 || nx > 1 || ny < 0 || ny > 1;
+      p.age++;
+      const dead = outOfBounds || p.age > MAX_AGE || Math.random() < DROP_RATE;
+
+      if (!dead) {
+        // Project old and new position to canvas pixels
+        const pp = this._toPixel(p.x, p.y);
+        const pn = this._toPixel(nx, ny);
+        const ddx = pn.x - pp.x, ddy = pn.y - pp.y;
+        const segLen = Math.sqrt(ddx * ddx + ddy * ddy);
+
+        if (segLen > 0.1 && segLen < 60) {
+          // Speed normalised for colour
+          const tc = Math.min(p.speed, 42) / 42;
+          const ageFade = 1 - p.age / MAX_AGE;
+          const lineAlpha = (0.35 + 0.60 * tc) * ageFade * 0.85;
+          tCtx.strokeStyle = speedToRGBA(p.speed, lineAlpha);
+          tCtx.beginPath();
+          tCtx.moveTo(pp.x, pp.y);
+          tCtx.lineTo(pn.x, pn.y);
+          tCtx.stroke();
+
+          // Small arrowhead at leading end
+          if (segLen > 4) {
+            const ang = Math.atan2(ddy, ddx);
+            const aLen = Math.min(segLen * 0.6, LINE_WIDTH * 4);
+            tCtx.beginPath();
+            tCtx.moveTo(pn.x, pn.y);
+            tCtx.lineTo(pn.x - aLen * Math.cos(ang - 0.4), pn.y - aLen * Math.sin(ang - 0.4));
+            tCtx.moveTo(pn.x, pn.y);
+            tCtx.lineTo(pn.x - aLen * Math.cos(ang + 0.4), pn.y - aLen * Math.sin(ang + 0.4));
+            tCtx.strokeStyle = speedToRGBA(p.speed, Math.min(1, lineAlpha * 1.3));
+            tCtx.stroke();
+          }
+
+          p.x = nx; p.y = ny;
+        } else {
+          // Bad segment → respawn
+          p.x = Math.random(); p.y = Math.random(); p.age = 0;
+        }
+      } else {
+        p.x = Math.random(); p.y = Math.random(); p.age = 0; p.speed = 0;
+      }
+    }
+
+    // Blit the offscreen trail canvas onto the transparent visible canvas
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(this._trailCanvas, 0, 0);
+  }
+
+  start() {
+    if (this._running) return;
+    this._running = true;
+    this._frame();
+  }
+  stop() {
+    this._running = false;
+    if (this._animFrame) cancelAnimationFrame(this._animFrame);
+    this._animFrame = null;
+  }
+}
+
+// ── UI helpers ───────────────────────────────────────────────────────────────
+function setupLegend() {
+  const cs = COLOR_STOPS;
+  const stops = cs.map(e => `rgb(${e.c.join(',')}) ${(e.s / 42 * 100).toFixed(0)}%`).join(',');
+  document.getElementById('gradient-bar').style.background = `linear-gradient(to right,${stops})`;
+}
+function updateLegendForField() {
+  if (activeField === 'wind') {
+    document.getElementById('legend-title').textContent = 'Wind Speed';
+    document.getElementById('legend-unit').textContent = 'm/s';
+    ['3', '6', '12', '18', '30+'].forEach((v, i) =>
+      document.getElementById(`legend-l${i + 1}`).textContent = v);
+  } else {
+    const mx = (flowData && flowData._waveMax) ? flowData._waveMax : 1;
+    const fmt = v => v < 0.01 ? v.toExponential(1) : v.toFixed(v < 1 ? 2 : 0);
+    document.getElementById('legend-title').textContent = 'Wave Energy Transport';
+    document.getElementById('legend-unit').textContent = 'W/m';
+    const ticks = mx < 10 && mx > 0
+      ? [1, 2, 3, 4, 5].map(i => { const lo = Math.max(mx * 0.01, 1e-4); return lo * Math.pow(mx / lo, i / 5); })
+      : [2 / 35, 10 / 35, 15 / 35, 25 / 35, 1].map(f => mx * f);
+    ticks.forEach((v, i) =>
+      document.getElementById(`legend-l${i + 1}`).textContent = fmt(v) + (i === 4 ? '+' : ''));
+  }
+}
+function updateTimeUI(t) {
+  const nT = meshData ? meshData.meta.n_times : 205;
+  document.getElementById('time-slider').value = t;
+  document.getElementById('time-step').textContent = `t ${t}/${nT - 1}`;
+  const iso = (meshData && meshData.times) ? meshData.times[t] : '';
+  document.getElementById('time-label').textContent =
+    iso ? iso.replace('T', ' ').replace('Z', '') + ' UTC' : `step ${t}`;
+}
+function setPlaying(s) {
+  isPlaying = s;
+  document.getElementById('btn-playpause').textContent = s ? '⏸' : '▶';
+}
+function setField(field) {
+  if (field === activeField) return;
+  activeField = field;
+  document.getElementById('btn-wind').classList.toggle('active', field === 'wind');
+  document.getElementById('btn-wave').classList.toggle('active', field === 'wave');
+  updateLegendForField();
+  if (renderer) renderer.notifyFieldChange();
+}
+
+// ── Animation advance (texAlpha / timestep management) ───────────────────────
+function animAdvance() {
+  if (isPlaying && gridA && gridB) {
+    texAlpha += 1.0 / FRAMES_PER_STEP;
+    if (texAlpha >= 1.0) {
+      texAlpha = 0.0;
+      gridA = gridB; gridB = null;
+      waveGridA = waveGridB; waveGridB = null;
+      flowData = flowDataB; flowDataB = null;
+      if (flowData) recomputeSpeedStats(flowData);
+      const nT = meshData ? meshData.meta.n_times : 205;
+      currentTimeIdx = (currentTimeIdx + 1) % nT;
+      updateTimeUI(currentTimeIdx);
+      const nextB = (currentTimeIdx + 1) % nT;
+      const cached = texCache.get(nextB);
+      if (cached) { gridB = cached.windGrid; waveGridB = cached.waveGrid; flowDataB = cached.flowData; }
+      prefetchAhead(currentTimeIdx);
+    }
+  }
+}
+(function stateLoop() { requestAnimationFrame(stateLoop); animAdvance(); })();
+
+// ── MapLibre map + canvas overlay setup ─────────────────────────────────────
+const INITIAL_VIEW = { longitude: -169.8, latitude: -19.0, zoom: 8 };
+const map = new maplibregl.Map({
+  container: 'map',
+  style: {
+    version: 8,
+    sources: { 
+      dark: { 
+        type: 'raster', 
+        tiles: ['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'], 
+        tileSize: 256, 
+        attribution: '© OpenStreetMap contributors, © CARTO' 
+      } 
+    },
+    layers: [{ id: 'dark', type: 'raster', source: 'dark' }],
+  },
+  center: [INITIAL_VIEW.longitude, INITIAL_VIEW.latitude],
+  zoom: INITIAL_VIEW.zoom,
+  dragRotate: false, pitchWithRotate: false, touchPitch: false,
+});
+map.touchZoomRotate.disableRotation();
+
+const windCanvas = document.getElementById('wind-canvas');
+let renderer = null;
+
+function syncCanvasSize() {
+  const W = map.getCanvas().width, H = map.getCanvas().height;
+  if (renderer) renderer.resize(W, H);
+}
+
+// When map moves/zooms, clear trails so particles don't appear to "stay" on screen
+map.on('move',     () => { if (renderer) renderer.notifyFieldChange(); });
+map.on('zoom',     () => { if (renderer) renderer.notifyFieldChange(); });
+map.on('resize',   syncCanvasSize);
+
+// ── Data loading ───────────────────────────────────────────────────────────
+let _loadingStep = false;
+async function switchTimestep(t) {
+  if (_loadingStep) return; _loadingStep = true;
+  try {
+    const nT = meshData ? meshData.meta.n_times : 205;
+    t = ((t % nT) + nT) % nT; currentTimeIdx = t;
+    let eA = texCache.get(t);
+    if (!eA) {
+      const r = await fetch(`./niue_flow_t${t}.json`);
+      if (!r.ok) throw new Error(`HTTP ${r.status} t=${t}`);
+      const fd = mergeStep(await r.json());
+      const { windGrid, waveGrid } = buildGridsFromFlow(fd);
+      texCache.set(t, { windGrid, waveGrid, flowData: fd }); eA = texCache.get(t);
+    }
+    gridA = eA.windGrid; waveGridA = eA.waveGrid; flowData = eA.flowData; texAlpha = 0;
+    const eB = texCache.get((t + 1) % nT);
+    if (eB) { gridB = eB.windGrid; waveGridB = eB.waveGrid; flowDataB = eB.flowData; }
+    else { gridB = null; waveGridB = null; flowDataB = null; fetchIntoCache((t + 1) % nT); }
+    prefetchAhead(t);
+    updateTimeUI(t);
+    if (renderer) renderer.notifyFieldChange();
+  } finally { _loadingStep = false; }
+}
+
+// ── Initial load ─────────────────────────────────────────────────────────────
+map.on('load', async () => {
+  hudLog('MapLibre map loaded');
+  setupLegend(); updateLegendForField();
+
+  // Start renderer
+  renderer = new WindJS(windCanvas, map);
+  syncCanvasSize();
+  renderer.start();
+  hudLog('WindJS renderer started');
+
+  // UI events
+  document.getElementById('btn-wind').addEventListener('click', () => setField('wind'));
+  document.getElementById('btn-wave').addEventListener('click', () => setField('wave'));
+  document.getElementById('btn-playpause').addEventListener('click', () => setPlaying(!isPlaying));
+  document.getElementById('time-slider').addEventListener('input', e => {
+    if (isPlaying) setPlaying(false);
+    switchTimestep(parseInt(e.target.value));
+  });
+
+  map.on('mousemove', e => {
+    if (!flowData) return;
+    const isWave = activeField === 'wave' && flowData.u_wave;
+    const uArr = isWave ? flowData.u_wave : flowData.u;
+    const vArr = isWave ? flowData.v_wave : flowData.v;
+    const uv = sampleUV_IDW(e.lngLat.lng, e.lngLat.lat, 6, uArr, vArr);
+    if (uv) {
+      const sp = Math.hypot(uv.u, uv.v);
+      hud.innerHTML = isWave
+        ? `<strong>${sp < 1 ? sp.toExponential(2) : sp.toFixed(1)} W/m</strong><br><span style="font-size:11px;opacity:0.8;">Wave — ${e.lngLat.lng.toFixed(3)}, ${e.lngLat.lat.toFixed(3)}</span>`
+        : `<strong>${sp.toFixed(1)} m/s</strong> (${(sp * 1.94384).toFixed(1)} kt)<br><span style="font-size:11px;opacity:0.8;">Wind — ${e.lngLat.lng.toFixed(3)}, ${e.lngLat.lat.toFixed(3)}</span>`;
+    } else { hud.textContent = 'Outside data coverage'; }
+  });
+
+  try {
+    hudLog('Loading mesh + t=0,1…');
+    const mRes = await fetch('./niue_mesh.json');
+    if (!mRes.ok) throw new Error(`HTTP ${mRes.status} niue_mesh.json`);
+    meshData = await mRes.json();
+    buildBins(meshData);
+
+    const [mlx, mxx] = [Math.min(...meshData.lon.filter(isFinite)), Math.max(...meshData.lon.filter(isFinite))];
+    const [mly, mxy] = [Math.min(...meshData.lat.filter(isFinite)), Math.max(...meshData.lat.filter(isFinite))];
+    domainMin = [mlx, mly]; domainSpan = [mxx - mlx, mxy - mly];
+    if (renderer) { renderer._domainMin = domainMin; renderer._domainSpan = domainSpan; }
+
+    const MPD = 111320, FPS = 60, latC = (mly + mxy) / 2;
+    speedX = 200 / (FPS * MPD * Math.cos(latC * Math.PI / 180) * domainSpan[0]);
+    speedY = 200 / (FPS * MPD * domainSpan[1]);
+
+    const nT = meshData.meta.n_times;
+    document.getElementById('time-slider').max = nT - 1;
+
+    hudLog('Building IDW grids for t=0,1 (CPU — may take ~1s)…');
+    const [rA, rB] = await Promise.all([fetch('./niue_flow_t0.json'), fetch('./niue_flow_t1.json')]);
+    if (!rA.ok || !rB.ok) throw new Error('Failed loading t=0 or t=1');
+
+    const fdA = mergeStep(await rA.json()), fdB = mergeStep(await rB.json());
+    const gA  = buildGridsFromFlow(fdA),  gB  = buildGridsFromFlow(fdB);
+    texCache.set(0, { windGrid: gA.windGrid, waveGrid: gA.waveGrid, flowData: fdA });
+    texCache.set(1, { windGrid: gB.windGrid, waveGrid: gB.waveGrid, flowData: fdB });
+
+    gridA = gA.windGrid; waveGridA = gA.waveGrid;
+    gridB = gB.windGrid; waveGridB = gB.waveGrid;
+    flowData = fdA; flowDataB = fdB; texAlpha = 0;
+    currentTimeIdx = 0; updateTimeUI(0);
+    recomputeSpeedStats(flowData);
+
+    prefetchAhead(0);
+    hudLog(`${nT} timesteps | ${N_PARTICLES} particles`);
+    hudLog(`Speed: lo=${speedLo.toFixed(1)} range=${speedRange.toFixed(1)} m/s`);
+    hudLog('Ready');
+  } catch (e) {
+    hudLog('Error: ' + e.message, true);
+    console.error(e);
+  }
+});
+</script>
+</body>
+</html>

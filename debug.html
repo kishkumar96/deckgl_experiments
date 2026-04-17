@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Debug Check</title>
+    <style>
+        body { font-family: monospace; padding: 20px; background: #111; color: #0f0; }
+        .test { margin: 10px 0; padding: 10px; background: #222; }
+        .ok { color: #0f0; }
+        .err { color: #f00; }
+    </style>
+</head>
+<body>
+    <h2>Diagnostics</h2>
+    <div id="results"></div>
+    
+    <script>
+        const results = document.getElementById('results');
+        
+        function log(msg, isErr = false) {
+            const div = document.createElement('div');
+            div.className = 'test ' + (isErr ? 'err' : 'ok');
+            div.textContent = msg;
+            results.appendChild(div);
+        }
+        
+        async function runTests() {
+            // Test 1: MapLibre GL loaded?
+            log('1. maplibregl: ' + (typeof maplibregl !== 'undefined' ? '✓ loaded' : '✗ missing'), typeof maplibregl === 'undefined');
+            
+            // Test 2: deck.gl loaded?
+            log('2. deck.gl: ' + (typeof deck !== 'undefined' ? '✓ loaded' : '✗ missing'), typeof deck === 'undefined');
+            
+            // Test 3: Can fetch niue_mesh.json?
+            try {
+                const res = await fetch('./niue_mesh.json');
+                if (res.ok) {
+                    const data = await res.json();
+                    log(`3. niue_mesh.json: ✓ loaded (${data.lon?.length || 0} points)`);
+                } else {
+                    log(`3. niue_mesh.json: ✗ HTTP ${res.status}`, true);
+                }
+            } catch(e) {
+                log(`3. niue_mesh.json: ✗ ${e.message}`, true);
+            }
+            
+            // Test 4: Can fetch a flow file?
+            try {
+                const res = await fetch('./niue_flow_t0.json');
+                if (res.ok) {
+                    const data = await res.json();
+                    log(`4. niue_flow_t0.json: ✓ loaded`);
+                } else {
+                    log(`4. niue_flow_t0.json: ✗ HTTP ${res.status}`, true);
+                }
+            } catch(e) {
+                log(`4. niue_flow_t0.json: ✗ ${e.message}`, true);
+            }
+            
+            // Test 5: Window size
+            log(`5. Window: ${window.innerWidth}x${window.innerHeight}`);
+            
+            // Test 6: Try to create a simple MapLibre map
+            try {
+                const testDiv = document.createElement('div');
+                testDiv.style.cssText = 'position:absolute;top:0;right:0;width:200px;height:200px;';
+                document.body.appendChild(testDiv);
+                
+                const testMap = new maplibregl.Map({
+                    container: testDiv,
+                    style: {
+                        version: 8,
+                        sources: {},
+                        layers: []
+                    },
+                    center: [-169.8, -19.0],
+                    zoom: 8
+                });
+                
+                testMap.on('load', () => {
+                    log('6. MapLibre test map: ✓ rendered');
+                });
+                
+                testMap.on('error', (e) => {
+                    log(`6. MapLibre test map: ✗ ${e.error.message}`, true);
+                });
+            } catch(e) {
+                log(`6. MapLibre test map: ✗ ${e.message}`, true);
+            }
+        }
+        
+        runTests();
+    </script>
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+    <script src="https://unpkg.com/deck.gl@9.0.33/dist.min.js"></script>
+</body>
+</html>

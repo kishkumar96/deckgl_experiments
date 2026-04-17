@@ -1,0 +1,1922 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Niue GPU Wind &amp; Wave (Zarr)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%234a90d9'/%3E%3C/svg%3E" />
+
+  <!-- MapLibre (local – avoids tracking-prevention CDN blocks) -->
+  <link rel="stylesheet" href="lib/maplibre-gl.css" />
+  <script src="lib/maplibre-gl.js"></script>
+
+  <!-- zarr.js — reads niue_forecast.zarr/ over HTTP with zero Python per-step files -->
+  <script src="lib/zarr.umd.js"></script>
+
+  <style>
+    html, body { margin:0; height:100%; background:#0f1117; }
+    #map { position:absolute; inset:0; }
+    #gl-canvas { position:absolute; inset:0; pointer-events:none; }
+    .hud {
+      position:absolute; left:12px; top:12px;
+      background:rgba(5,8,20,0.72);
+      color:rgba(200,220,255,0.9); padding:10px 14px; border-radius:14px;
+      font-family:'SF Mono',ui-monospace,Menlo,Consolas,monospace;
+      font-size:11px; letter-spacing:0.02em; line-height:1.7;
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border: 1px solid rgba(100,160,255,0.18);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.06);
+    }
+    #field-toggle {
+      position:absolute; right:12px; top:12px;
+      display:flex; gap:4px;
+      font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      font-size:13px;
+    }
+    #field-toggle button {
+      padding:7px 16px; border:none; border-radius:10px; cursor:pointer;
+      background:rgba(5,8,20,0.72); color:rgba(200,220,255,0.85);
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+      transition:all 0.18s;
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border: 1px solid rgba(100,160,255,0.18);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+    #field-toggle button.active {
+      background:rgba(0,140,255,0.30); color:#fff; font-weight:600;
+      border-color:rgba(0,180,255,0.45); box-shadow:0 0 16px rgba(0,160,255,0.3);
+    }
+    #field-toggle button:hover:not(.active) { background:rgba(255,255,255,0.08); }
+    #camera-toggle {
+      position:absolute; right:12px; top:56px;
+      font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      font-size:13px;
+    }
+    #camera-toggle button {
+      padding:7px 16px; border:none; border-radius:10px; cursor:pointer;
+      background:rgba(5,8,20,0.72); color:rgba(200,220,255,0.85);
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; font-size:13px;
+      transition:all 0.18s;
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border: 1px solid rgba(100,160,255,0.18);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+    #camera-toggle button.active {
+      background:rgba(0,140,255,0.30); color:#fff; font-weight:600;
+      border-color:rgba(0,180,255,0.45);
+    }
+    #time-panel {
+      position:absolute; left:50%; transform:translateX(-50%); bottom:16px;
+      background:rgba(5,8,20,0.80); color:rgba(200,220,255,0.9);
+      padding:9px 18px; border-radius:14px;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;
+      font-size:13px; display:flex; align-items:center; gap:12px;
+      min-width:380px; user-select:none;
+      backdrop-filter: blur(16px) saturate(200%);
+      -webkit-backdrop-filter: blur(16px) saturate(200%);
+      border: 1px solid rgba(100,160,255,0.18);
+      box-shadow: 0 8px 40px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06);
+    }
+    @media (max-width: 520px){
+      #time-panel{ min-width: 92vw; }
+      #time-label{ display:none; }
+    }
+    #time-panel button {
+      background:rgba(0,140,255,0.18); color:rgba(180,220,255,0.9); border:none;
+      border-radius:8px; padding:4px 12px; cursor:pointer; font-size:16px;
+      line-height:1.2; transition:background 0.15s;
+      border:1px solid rgba(0,160,255,0.25);
+    }
+    #time-panel button:hover { background:rgba(0,160,255,0.32); }
+    #time-slider { flex:1; cursor:pointer; accent-color:#00b4ff; }
+    #time-label { min-width:164px; font-size:11px; text-align:right;
+      color:rgba(150,200,255,0.7); white-space:nowrap; }
+    #time-step  { font-size:10px; color:rgba(120,160,255,0.55); min-width:44px; text-align:left; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="gl-canvas"></canvas>
+  <div class="hud" id="hud">Loading dataset…</div>
+
+  <!-- Floating title -->
+  <div id="map-title" style="
+    position:absolute; top:12px; left:50%; transform:translateX(-50%);
+    pointer-events:none; z-index:10;
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;
+    font-size:14px; font-weight:600; letter-spacing:0.08em;
+    color:rgba(180,220,255,0.75);
+    text-shadow: 0 0 20px rgba(0,160,255,0.5), 0 1px 3px rgba(0,0,0,0.8);
+    white-space:nowrap; text-transform:uppercase;
+  ">Niue&nbsp;&nbsp;·&nbsp;&nbsp;7-Day Ocean Forecast</div>
+
+  <div id="field-toggle">
+    <button id="btn-wind" class="active">Wind</button>
+    <button id="btn-wave">Wave Energy</button>
+  </div>
+
+  <div class="hud" id="fps-counter" style="top:60px;left:12px;font-family:monospace;font-size:12px;">
+    FPS: <span id="fps-value">--</span> | Particles: <span id="particle-count">--</span>
+  </div>
+
+  <div id="time-panel">
+    <button id="btn-playpause" title="Play/Pause">▶</button>
+    <button id="btn-speed" title="Playback speed">×1</button>
+    <input id="time-slider" type="range" min="0" max="204" value="0" step="1">
+    <span id="time-step">t 0/204</span>
+    <span id="time-label">Loading…</span>
+  </div>
+
+  <div class="hud" id="legend-container" style="top:auto;bottom:80px;left:12px;width:250px;">
+    <div style="margin-bottom:8px;font-weight:600;display:flex;justify-content:space-between;">
+      <span id="legend-title">Wind Speed</span><span id="legend-unit">m/s</span>
+    </div>
+    <div id="gradient-bar" style="height:12px;border-radius:6px;margin-bottom:4px;"></div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;opacity:0.8;">
+      <span id="legend-l0">0</span><span id="legend-l1">5</span><span id="legend-l2">10</span><span id="legend-l3">15</span><span id="legend-l4">25</span><span id="legend-l5">35+</span>
+    </div>
+  </div>
+
+  <div id="camera-toggle">
+    <button id="btn-guided">Guided: Off</button>
+  </div>
+
+<script>
+/* ============================================================
+   GPU WIND PARTICLE SYSTEM — WebGL2 + MapLibre GL  (Zarr edition)
+   Data source: niue_forecast.zarr/ served over HTTP.
+   All GPU / render logic is identical to index.html.
+   Only the three data-loading functions are changed:
+     loadMesh()       — reads zarr attrs + lon/lat/triangles arrays
+     fetchIntoCache() — slices zarr arrays instead of fetching JSON
+     switchTimestep() — uses readZarrStep() for cache misses
+   ============================================================ */
+
+const hud = document.getElementById('hud');
+const _logs = [];
+function hudLog(msg, isError = false) {
+  console[isError ? 'error' : 'log']('[hudLog]', msg);
+  _logs.push((isError ? '⚠ ' : '✓ ') + msg);
+  hud.innerHTML = _logs.slice(-6).join('<br>');
+}
+window.onerror = (msg, src, line) => { hudLog(`JS error at line ${line}: ${msg}`, true); };
+window.addEventListener('unhandledrejection', e => { hudLog(`Unhandled promise rejection: ${e.reason}`, true); });
+
+hudLog('Script started');
+
+if (!window.maplibregl || !window.maplibregl.Map) {
+  hudLog('MapLibre failed to load from CDN (blocked/offline).', true);
+  throw new Error('maplibregl is not available');
+}
+const map = new window.maplibregl.Map({
+  container: "map",
+  style: {
+    version: 8,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    sources: {
+      carto_dark: {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+          'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+          'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+          'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        ],
+        tileSize: 256, maxzoom: 19,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>'
+      }
+    },
+    layers: [{ id:'carto_dark', type:'raster', source:'carto_dark', minzoom:0, maxzoom:19 }]
+  },
+  center: [-169.8, -19.0],
+  zoom: 8
+});
+
+// ─── WebGL2 setup ────────────────────────────────────────────────────────────
+const canvas = document.getElementById('gl-canvas');
+const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true });
+if (!gl) { hudLog('WebGL2 not supported', true); throw new Error('WebGL2 unavailable'); }
+hudLog('WebGL2 context OK');
+const extFloat     = gl.getExtension('EXT_color_buffer_float');
+const extHalfFloat = extFloat ? null : gl.getExtension('EXT_color_buffer_half_float');
+const canRenderFloat = !!(extFloat || extHalfFloat);
+const extFloatLin  = gl.getExtension('OES_texture_float_linear');
+if (!canRenderFloat) hudLog('⚠ No float-renderable FBO extension', true);
+hudLog(`Extensions: color_buffer_float=${!!extFloat} half_float=${!!extHalfFloat} float_linear=${!!extFloatLin}`);
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+const _physW0 = window.innerWidth * (window.devicePixelRatio || 1);
+let   PARTICLE_RES = _physW0 < 900 ? 128 : 256;
+const QUANTIZE_MAX_SPEED = 50.0;
+const WIND_RES     = 256;
+const SPEED_FACTOR = 5;
+const FADE_AMOUNT  = 0.982;
+const DROP_RATE    = 0.003;
+const MAX_AGE_FRAMES = 160;
+const LINE_WIDTH          = 2.0;
+const WAVE_SPEED_SCALE    = 35.0;
+const STEP_DURATION_SEC   = 5.0;
+const PLAYBACK_SPEEDS     = [1, 2, 5];
+const BASE_SIM_FPS        = 60.0;
+const RAND_SEED_INCREMENT = 0.01;
+const RAND_SEED_MODULO    = 1000;
+
+// ─── LOD ─────────────────────────────────────────────────────────────────────
+function desiredParticleRes(){
+  const physW = window.innerWidth * (window.devicePixelRatio || 1);
+  if (physW < 900 || particleUseQuantized) return 128;
+  const fps = fpsTimes.length >= 20
+    ? fpsTimes.reduce((a, b) => a + b, 0) / fpsTimes.length
+    : 60.0;
+  if (fps < 28) return 128;
+  const zoom = map ? map.getZoom() : 8;
+  if (zoom > 10.5) return 128;
+  return 256;
+}
+let _lastLodCheckMs = 0;
+function maybeUpdateLOD(nowMs){
+  if (nowMs - _lastLodCheckMs < 3000) return;
+  _lastLodCheckMs = nowMs;
+  const desired = desiredParticleRes();
+  if (desired !== PARTICLE_RES) setParticleRes(desired);
+}
+function setParticleRes(newRes){
+  if (newRes === PARTICLE_RES) return;
+  PARTICLE_RES = newRes;
+  destroyParticleTextures();
+  initParticleTextures();
+  clearTrailNext = true;
+  document.getElementById('particle-count').textContent = PARTICLE_RES * PARTICLE_RES;
+  hudLog(`LOD → ${PARTICLE_RES}×${PARTICLE_RES} (${(PARTICLE_RES * PARTICLE_RES / 1000).toFixed(0)}k particles)`);
+}
+
+// ─── Shader sources ──────────────────────────────────────────────────────────
+const SRC_VERT_QUAD = `#version 300 es
+layout(location = 0) in vec2 a_pos;
+out vec2 v_uv;
+void main(){
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}`;
+
+const SRC_FRAG_UPDATE = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles;
+uniform sampler2D u_wind_m1;
+uniform sampler2D u_wind_0;
+uniform sampler2D u_wind_p1;
+uniform sampler2D u_wind_p2;
+uniform float u_alpha;
+uniform float u_rand_seed;
+uniform float u_speed_x;
+uniform float u_speed_y;
+uniform float u_drop_rate;
+uniform float u_dt_scale;
+uniform float u_normalize_vel;
+uniform float u_wave_speed_scale;
+uniform float u_speed_decode;
+uniform highp int u_frame;
+out vec4 fragColor;
+
+uint pcg(uint v){
+  v = v * 747796405u + 2891336453u;
+  v = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
+  return (v >> 22u) ^ v;
+}
+float rand(vec2 co){
+  uint seed = floatBitsToUint(u_rand_seed);
+  uint h = pcg(floatBitsToUint(co.x) ^ pcg(floatBitsToUint(co.y) ^ seed));
+  return float(h) * (1.0 / 4294967296.0);
+}
+
+vec2 sampleTex(sampler2D tex, vec2 uv){
+  vec2 texSize  = vec2(${WIND_RES}.0);
+  vec2 px       = uv * texSize - 0.5;
+  vec2 fl       = floor(px);
+  vec2 fr       = px - fl;
+  vec2 uv00 = clamp((fl + vec2(0.5, 0.5)) / texSize, 0.0, 1.0);
+  vec2 uv10 = clamp((fl + vec2(1.5, 0.5)) / texSize, 0.0, 1.0);
+  vec2 uv01 = clamp((fl + vec2(0.5, 1.5)) / texSize, 0.0, 1.0);
+  vec2 uv11 = clamp((fl + vec2(1.5, 1.5)) / texSize, 0.0, 1.0);
+  return mix(
+    mix(texture(tex,uv00).rg, texture(tex,uv10).rg, fr.x),
+    mix(texture(tex,uv01).rg, texture(tex,uv11).rg, fr.x), fr.y);
+}
+
+vec2 cubicInterp(vec2 m1, vec2 p0, vec2 p1, vec2 p2, float t){
+  vec2 a = -0.5*m1 + 1.5*p0 - 1.5*p1 + 0.5*p2;
+  vec2 b = m1 - 2.5*p0 + 2.0*p1 - 0.5*p2;
+  vec2 c = -0.5*m1 + 0.5*p1;
+  vec2 d = p0;
+  return ((a*t + b)*t + c)*t + d;
+}
+
+vec2 sampleWind(vec2 uv){
+  vec2 m1 = sampleTex(u_wind_m1, uv);
+  vec2 p0 = sampleTex(u_wind_0,  uv);
+  vec2 p1 = sampleTex(u_wind_p1, uv);
+  vec2 p2 = sampleTex(u_wind_p2, uv);
+  return cubicInterp(m1, p0, p1, p2, u_alpha);
+}
+
+vec2 pickSpawn(vec2 seed){
+  float thresh = 0.010;
+  vec2 c;
+  c = fract(vec2(rand(seed + 0.11), rand(seed + 0.41))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 0.71), rand(seed + 0.91))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 1.31), rand(seed + 1.61))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 2.21), rand(seed + 2.51))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 3.17), rand(seed + 3.83))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 4.07), rand(seed + 4.53))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 5.29), rand(seed + 5.67))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 6.41), rand(seed + 6.93))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 7.53), rand(seed + 7.19))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  c = fract(vec2(rand(seed + 8.63), rand(seed + 8.37))); if (length(sampleTex(u_wind_0, c)) > thresh) return c;
+  return c; // last fallback — will be killed next frame if still no wind
+}
+
+void main(){
+  ivec2 texel = ivec2(gl_FragCoord.xy);
+  vec4  raw   = texelFetch(u_particles, texel, 0);
+  vec4  state = vec4(raw.rg, raw.b, raw.a * u_speed_decode);
+  vec2  pos   = state.rg;
+  float age   = state.b;
+
+  vec2 k1 = sampleWind(pos);
+  vec2 k2 = sampleWind(clamp(pos + 0.5 * vec2(k1.x * u_speed_x, k1.y * u_speed_y), 0.0, 1.0));
+  vec2 k3 = sampleWind(clamp(pos + 0.5 * vec2(k2.x * u_speed_x, k2.y * u_speed_y), 0.0, 1.0));
+  vec2 k4 = sampleWind(clamp(pos +       vec2(k3.x * u_speed_x, k3.y * u_speed_y), 0.0, 1.0));
+  vec2 v_rk4 = (k1 + 2.0*k2 + 2.0*k3 + k4) / 6.0;
+
+  float rawSpeed = length(v_rk4);
+  vec2 vel = (u_normalize_vel > 0.5 && rawSpeed > 1e-6)
+               ? v_rk4 / rawSpeed * u_wave_speed_scale
+               : v_rk4;
+  float speed = rawSpeed;
+
+  pos += vec2(vel.x * u_speed_x, vel.y * u_speed_y);
+  vec2 uv_seed = state.rg + u_rand_seed;
+  pos += (vec2(rand(uv_seed + 0.2), rand(uv_seed + 0.3)) - 0.5) * 0.00005;
+
+  age += (1.0 / float(${MAX_AGE_FRAMES})) * u_dt_scale;
+
+  float r = rand(uv_seed);
+
+  bool onLand = (rawSpeed < 0.001) && (age > 1.0 / float(${MAX_AGE_FRAMES}));
+  bool dead = age  >= 1.0
+           || pos.x < 0.0 || pos.x > 1.0
+           || pos.y < 0.0 || pos.y > 1.0
+           || r     < u_drop_rate
+           || onLand;
+
+  if (dead){
+    vec2 jitter4[4];
+    jitter4[0] = vec2(0.000, 0.000);
+    jitter4[1] = vec2(0.500, 0.333);
+    jitter4[2] = vec2(0.250, 0.667);
+    jitter4[3] = vec2(0.750, 0.111);
+    vec2 jitter = jitter4[u_frame & 3] * 0.005;
+    pos   = fract(pickSpawn(uv_seed + 0.1) + jitter);
+    age   = 0.0;
+    speed = 0.0;
+  }
+  fragColor = vec4(pos, age, speed / u_speed_decode);
+}`;
+
+const SRC_VERT_DRAW = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles_prev;
+uniform sampler2D u_particles_curr;
+uniform float u_particle_res;
+uniform float u_world_size;
+uniform vec2  u_center_merc;
+uniform vec2  u_canvas_size;
+uniform vec2  u_domain_min;
+uniform vec2  u_domain_span;
+uniform float u_line_width;
+uniform float u_speed_lo;
+uniform float u_speed_range;
+uniform float u_speed_decode;
+uniform float u_is_wave_mode;
+uniform highp sampler2D u_hs_tex;
+uniform float u_hs_lo;
+uniform float u_hs_range;
+
+out vec3  v_color;
+out float v_alpha;
+out float v_cross;
+out float v_is_arrow;
+
+const float PI = 3.14159265358979;
+
+// Tuned 7-stop ramp — close to earth.nullschool.net classic + slightly warmer
+vec3 speed_to_color(float s){
+  vec3 c0=vec3( 36,104,180)/255.;
+  vec3 c1=vec3( 69,162,196)/255.;
+  vec3 c2=vec3(128,205,193)/255.;
+  vec3 c3=vec3(255,255,191)/255.;
+  vec3 c4=vec3(254,174, 97)/255.;
+  vec3 c5=vec3(215, 25, 28)/255.;
+  vec3 c6=vec3(140,  0, 38)/255.;
+  if(s< 3.) return mix(c0,c1,s/3.);
+  if(s< 6.) return mix(c1,c2,(s-3.)/3.);
+  if(s<12.) return mix(c2,c3,(s-6.)/6.);
+  if(s<18.) return mix(c3,c4,(s-12.)/6.);
+  if(s<30.) return mix(c4,c5,(s-18.)/12.);
+  return mix(c5,c6,clamp((s-30.)/15.,0.,1.));
+}
+
+// Wave transport ramp: cool blue → green → gold.
+vec3 wave_to_color(float t){
+  vec3 c0 = vec3(  8,  20, 135)/255.;
+  vec3 c1 = vec3(  5, 145, 185)/255.;
+  vec3 c2 = vec3( 25, 165,  45)/255.;
+  vec3 c3 = vec3(225, 215,  15)/255.;
+  vec3 c4 = vec3(185,  10,  10)/255.;
+  if(t < 0.25) return mix(c0, c1, t / 0.25);
+  if(t < 0.50) return mix(c1, c2, (t - 0.25) / 0.25);
+  if(t < 0.75) return mix(c2, c3, (t - 0.50) / 0.25);
+  return mix(c3, c4, clamp((t - 0.75) / 0.25, 0.0, 1.0));
+}
+
+vec4 fetch(sampler2D tex, float idx){
+  float r = u_particle_res;
+  vec4 s = texelFetch(tex, ivec2(int(mod(idx,r)), int(floor(idx/r))), 0);
+  s.a *= u_speed_decode;
+  return s;
+}
+
+vec2 to_pixel(vec2 pos_norm){
+  vec2 lonlat = pos_norm * u_domain_span + u_domain_min;
+  float sin_lat = sin(lonlat.y * PI / 180.);
+  float mx = lonlat.x / 360. + 0.5;
+  float my = 0.5 - 0.25 * log((1.+sin_lat)/(1.-sin_lat)) / PI;
+  return (vec2(mx, my) - u_center_merc) * u_world_size + u_canvas_size * 0.5;
+}
+
+vec2 pixel_to_ndc(vec2 px){
+  return vec2(px.x / u_canvas_size.x * 2.0 - 1.0,
+              1.0 - px.y / u_canvas_size.y * 2.0);
+}
+
+void main(){
+  float pidx  = float(gl_InstanceID);
+  float local = float(gl_VertexID);
+
+  vec4 curr_s = fetch(u_particles_curr, pidx);
+  vec4 prev_s = fetch(u_particles_prev, pidx);
+
+  float age   = curr_s.b;
+  float speed = curr_s.a;
+
+  bool fresh = age < 2.0 / float(${MAX_AGE_FRAMES});
+  if(fresh){ gl_Position = vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.0; v_is_arrow=0.0; return; }
+
+  vec2 px_prev = to_pixel(prev_s.rg);
+  vec2 px_curr = to_pixel(curr_s.rg);
+
+  vec2 seg = px_curr - px_prev;
+  float seg_len = length(seg);
+  if(seg_len < 0.05){ gl_Position = vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.0; v_is_arrow=0.0; return; }
+  if(seg_len > 60.0){ gl_Position = vec4(2.,2.,0.,1.); v_alpha=0.; v_color=vec3(0.); v_cross=0.0; v_is_arrow=0.0; return; }
+
+  vec2 along = seg / seg_len;
+  vec2 perp  = vec2(-along.y, along.x);
+  float hw   = u_line_width * 0.5;
+
+  float t_color = clamp((speed - u_speed_lo) / max(u_speed_range, 0.001), 0.0, 1.0);
+  if (u_is_wave_mode > 0.5) {
+    float hs   = texture(u_hs_tex, curr_s.rg).r;
+    float hs_t = clamp((hs - u_hs_lo) / max(u_hs_range, 0.001), 0.0, 1.0);
+    v_color = wave_to_color(hs_t);
+  } else {
+    v_color = speed_to_color(t_color * 42.0);
+  }
+  float t_alpha = t_color;
+  float arrowFade = smoothstep(2.0, 8.0, seg_len);
+
+  // ── Rect body: vertices 0-5 (two CCW triangles) ──────────────────────────
+  if(local < 6.0){
+    vec2 base;
+    float side;
+    if     (local < 0.5){ base = px_prev; side = -1.0; }
+    else if(local < 1.5){ base = px_prev; side =  1.0; }
+    else if(local < 2.5){ base = px_curr; side =  1.0; }
+    else if(local < 3.5){ base = px_prev; side = -1.0; }
+    else if(local < 4.5){ base = px_curr; side =  1.0; }
+    else                 { base = px_curr; side = -1.0; }
+    gl_Position = vec4(pixel_to_ndc(base + perp * (hw * side)), 0., 1.);
+    v_alpha = mix(0.35, 0.95, t_alpha) * (1.0 - age);
+    v_cross = side;
+    v_is_arrow = 0.0;
+
+  // ── Arrowhead: vertices 6-8 ───────────────────────────────────────────────
+  } else {
+    float arrowLocal = local - 6.0;
+    float arrowLen   = u_line_width * 3.5;
+    float arrowHW    = u_line_width * 1.6;
+    vec2 offset;
+    if      (arrowLocal < 0.5) offset = along * arrowLen;
+    else if (arrowLocal < 1.5) offset = -along * arrowLen * 0.1 + perp * arrowHW;
+    else                       offset = -along * arrowLen * 0.1 - perp * arrowHW;
+    gl_Position = vec4(pixel_to_ndc(px_curr + offset), 0., 1.);
+    v_color = clamp(v_color * 1.2, 0.0, 1.0);
+    v_alpha = mix(0.55, 1.0, t_alpha) * (1.0 - age * 0.6) * arrowFade;
+    v_cross = 0.0;
+    v_is_arrow = 1.0;
+  }
+}`;
+
+const SRC_FRAG_DRAW = `#version 300 es
+precision mediump float;
+in vec3 v_color; in float v_alpha; in float v_cross; in float v_is_arrow;
+out vec4 fragColor;
+void main(){
+  float alpha = v_alpha;
+  if(v_is_arrow < 0.5){
+    float fw = max(fwidth(v_cross), 0.001) * 1.5;
+    float edge = 1.0 - smoothstep(1.0 - fw, 1.0 + fw, abs(v_cross));
+    alpha *= edge;
+  }
+  alpha *= 0.80;
+  if(alpha < 0.005) discard;
+  fragColor = vec4(v_color * alpha, alpha);
+}`;
+
+const SRC_FRAG_COMPOSITE = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail;
+uniform sampler2D u_lines;
+uniform float     u_fade;
+in vec2 v_uv;
+out vec4 fragColor;
+void main(){
+  vec4 t = texture(u_trail, v_uv);
+  vec4 l = texture(u_lines, v_uv);
+  t *= u_fade;
+  fragColor = l + t * (1.0 - l.a);
+}`;
+
+const SRC_FRAG_DISPLAY = `#version 300 es
+precision mediump float;
+uniform sampler2D u_trail;
+uniform vec2 u_texel;
+uniform float u_aspect;
+uniform float u_vignette_strength;
+uniform float u_bloom_strength;
+in vec2 v_uv;
+out vec4 fragColor;
+void main(){
+  vec4 base = texture(u_trail, v_uv);
+  vec3 bloom = vec3(0.0);
+  vec2 ox = vec2(u_texel.x * 2.0, 0.0);
+  vec2 oy = vec2(0.0, u_texel.y * 2.0);
+  vec2 d0 = ox + oy;
+  vec2 d1 = ox - oy;
+  const vec3 threshold = vec3(0.44);
+  vec3 b0 = max(base.rgb - threshold, vec3(0.0));
+  vec3 b1 = max(texture(u_trail, v_uv + ox).rgb - threshold, vec3(0.0));
+  vec3 b2 = max(texture(u_trail, v_uv - ox).rgb - threshold, vec3(0.0));
+  vec3 b3 = max(texture(u_trail, v_uv + oy).rgb - threshold, vec3(0.0));
+  vec3 b4 = max(texture(u_trail, v_uv - oy).rgb - threshold, vec3(0.0));
+  vec3 b5 = max(texture(u_trail, v_uv + d0).rgb - threshold, vec3(0.0));
+  vec3 b6 = max(texture(u_trail, v_uv - d0).rgb - threshold, vec3(0.0));
+  vec3 b7 = max(texture(u_trail, v_uv + d1).rgb - threshold, vec3(0.0));
+  vec3 b8 = max(texture(u_trail, v_uv - d1).rgb - threshold, vec3(0.0));
+  bloom = b0 * 0.22
+        + (b1 + b2 + b3 + b4) * 0.14
+        + (b5 + b6 + b7 + b8) * 0.11;
+  bloom *= u_bloom_strength;
+  vec2 p = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+  float d = length(p);
+  float vignette = 1.0 - smoothstep(0.35, 0.95, d) * u_vignette_strength;
+  vec3 rgb = (base.rgb + bloom) * vignette;
+  fragColor = vec4(rgb, base.a);
+}`;
+
+const SRC_VERT_FLOW_BAKE = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 a_uv;
+layout(location = 1) in vec2 a_vel;
+out vec2 v_vel;
+void main(){
+  v_vel = a_vel;
+  gl_Position = vec4(a_uv * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const SRC_FRAG_FLOW_BAKE = `#version 300 es
+precision highp float;
+in vec2 v_vel;
+out vec4 fragColor;
+void main(){
+  fragColor = vec4(v_vel, 0.0, 1.0);
+}`;
+
+// ─── WebGL helpers ───────────────────────────────────────────────────────────
+function compileShader(type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    throw new Error('Shader compile error:\n' + gl.getShaderInfoLog(s) + '\n---\n' + src);
+  return s;
+}
+function linkProgram(vsSrc, fsSrc){
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER,   vsSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS))
+    throw new Error('Program link error: ' + gl.getProgramInfoLog(p));
+  return p;
+}
+function makeTexture(w, h, internalFmt, fmt, type, data=null, filter=gl.LINEAR){
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, w, h, 0, fmt, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+function makeFBO(tex){
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if (status !== gl.FRAMEBUFFER_COMPLETE){
+    const msg = `FBO incomplete: 0x${status.toString(16)}`;
+    hud.textContent = msg; console.error(msg);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return fbo;
+}
+function bindTex(unit, tex){ gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
+const _uniCache = new WeakMap();
+function uni(p, name){
+  let pc = _uniCache.get(p);
+  if (!pc){ pc = new Map(); _uniCache.set(p, pc); }
+  let loc = pc.get(name);
+  if (loc === undefined){ loc = gl.getUniformLocation(p, name); pc.set(name, loc); }
+  return loc;
+}
+
+// ─── Programs ────────────────────────────────────────────────────────────────
+const updateProg    = linkProgram(SRC_VERT_QUAD,      SRC_FRAG_UPDATE);
+const drawProg      = linkProgram(SRC_VERT_DRAW,      SRC_FRAG_DRAW);
+const compositeProg = linkProgram(SRC_VERT_QUAD,      SRC_FRAG_COMPOSITE);
+const displayProg   = linkProgram(SRC_VERT_QUAD,      SRC_FRAG_DISPLAY);
+const flowBakeProg  = linkProgram(SRC_VERT_FLOW_BAKE, SRC_FRAG_FLOW_BAKE);
+hudLog('All shaders compiled & linked');
+
+const quadVAO = gl.createVertexArray();
+gl.bindVertexArray(quadVAO);
+const quadBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+const drawVAO = gl.createVertexArray();
+
+const speedStats = {
+  wind: { lo: 0.0, range: 35.0 },
+  wave: { lo: 0.0, range: 35.0 },
+  hs:   { lo: 0.4, range: 1.4  },
+};
+const speedStatsDisplayed = {
+  wind: { lo: 0.0, range: 35.0 },
+  wave: { lo: 0.0, range: 35.0 },
+  hs:   { lo: 0.4, range: 1.4  },
+};
+
+// ─── State ───────────────────────────────────────────────────────────────────
+let windTexA    = null, windTexB    = null;
+let waveTexA    = null, waveTexB    = null;
+let hsTexA      = null, hsTexB      = null;
+let texAlpha    = 0;
+let bAlphaSmoothed = 0;
+let waveSpeedX  = 0, waveSpeedY = 0;
+let activeField = 'wind';
+let particleTex = [null, null];
+let particleFBO = [null, null];
+let trailTex    = [null, null];
+let trailFBO    = [null, null];
+let linesTex    = null;
+let linesFBO    = null;
+let curr   = 0;
+let W = 0, H = 0;
+
+let flowData    = null;
+let flowDataB   = null;
+let meshData    = null;
+let bins        = null, binMeta = null;
+
+let currentTimeIdx = 0;
+let isPlaying      = false;
+let playbackSpeed  = 1;
+let lastFrameMs    = performance.now();
+let guidedMode = false;
+let lastGuidedMoveMs = 0;
+let lastUserInteractMs = 0;
+let timeMs = null;
+let cameraMotionBlend = 0;
+
+const TEX_CACHE_SIZE = 12;  // 4 active (m1,0,p1,p2) + LOOKAHEAD=4 ahead + spare
+const LOOKAHEAD      = 4;
+const texCache       = new Map();
+const _fetchingSet   = new Set();
+
+let flowBakeVAO = null;
+let flowBakeVelBuf = null;
+let flowBakeIdxCount = 0;
+let flowBakeVelData = null;
+let flowBakeReady = false;
+
+// ─── Zarr store & array handles (initialized in loadMesh) ────────────────────
+let _zarrU      = null, _zarrV      = null;
+let _zarrUWave  = null, _zarrVWave  = null;
+let _zarrScalar = null;
+
+// Helper: read one timestep — 5 arrays in parallel, returns plain step object.
+// Float32Array (.data) from zarr contains NaN where mask_fill() applied — same
+// as the JSON path, and the existing isFinite() checks handle it transparently.
+async function readZarrStep(t) {
+  const [us, vs, uws, vws, ss] = await Promise.all([
+    _zarrU.get([t, null]),
+    _zarrV.get([t, null]),
+    _zarrUWave  ? _zarrUWave.get([t, null])  : Promise.resolve(null),
+    _zarrVWave  ? _zarrVWave.get([t, null])  : Promise.resolve(null),
+    _zarrScalar ? _zarrScalar.get([t, null]) : Promise.resolve(null),
+  ]);
+  return {
+    meta:   { time_index: t, time_iso: meshData.times[t] },
+    u:      us.data,          // Float32Array — NaN for land/fill values
+    v:      vs.data,
+    u_wave: uws ? uws.data : null,
+    v_wave: vws ? vws.data : null,
+    scalar: ss  ? ss.data  : null,
+  };
+}
+
+// ─── Wind texture: rasterise scattered mesh → 256×256 regular grid ───────────
+function buildWindTexture(flow){
+  const GW = WIND_RES, GH = WIND_RES;
+  const n   = flow.lon.length;
+
+  const [minLon, maxLon] = finiteMinMax(flow.lon);
+  const [minLat, maxLat] = finiteMinMax(flow.lat);
+  const spanLon = maxLon - minLon, spanLat = maxLat - minLat;
+
+  const gx = 80, gy = 80;
+  const bw = spanLon / gx, bh = spanLat / gy;
+  const grid = Array.from({length: gx * gy}, () => []);
+  const clamp = (v,lo,hi) => Math.max(lo, Math.min(hi, v));
+
+  for (let i = 0; i < n; i++){
+    const x = flow.lon[i], y = flow.lat[i];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const ix = clamp(Math.floor((x-minLon)/bw), 0, gx-1);
+    const iy = clamp(Math.floor((y-minLat)/bh), 0, gy-1);
+    grid[iy*gx+ix].push(i);
+  }
+
+  const hasTris = Array.isArray(flow.triangles) && flow.triangles.length > 0;
+  const tmgx = 40, tmgy = 40;
+  const tmdx = spanLon / tmgx, tmdy = spanLat / tmgy;
+  const triGrid = hasTris ? Array.from({length: tmgx * tmgy}, () => []) : null;
+  if (hasTris) {
+    for (let ti = 0; ti < flow.triangles.length; ti++) {
+      const [a, b, c] = flow.triangles[ti];
+      const tMinLon = Math.min(flow.lon[a], flow.lon[b], flow.lon[c]);
+      const tMaxLon = Math.max(flow.lon[a], flow.lon[b], flow.lon[c]);
+      const tMinLat = Math.min(flow.lat[a], flow.lat[b], flow.lat[c]);
+      const tMaxLat = Math.max(flow.lat[a], flow.lat[b], flow.lat[c]);
+      const gx0 = Math.max(0, Math.floor((tMinLon - minLon) / tmdx));
+      const gx1 = Math.min(tmgx - 1, Math.floor((tMaxLon - minLon) / tmdx));
+      const gy0 = Math.max(0, Math.floor((tMinLat - minLat) / tmdy));
+      const gy1 = Math.min(tmgy - 1, Math.floor((tMaxLat - minLat) / tmdy));
+      for (let gy = gy0; gy <= gy1; gy++)
+        for (let gx = gx0; gx <= gx1; gx++)
+          triGrid[gy * tmgx + gx].push(ti);
+    }
+  }
+
+  const K = 5;
+  const texelCount = GW * GH;
+  const data = new Float32Array(texelCount * 2);
+  const valid = new Uint8Array(texelCount);
+
+  for (let row = 0; row < GH; row++){
+    for (let col = 0; col < GW; col++){
+      const lon = minLon + (col + 0.5)/GW * spanLon;
+      const lat = minLat + (row + 0.5)/GH * spanLat;
+
+      const ix0 = clamp(Math.floor((lon-minLon)/bw), 0, gx-1);
+      const iy0 = clamp(Math.floor((lat-minLat)/bh), 0, gy-1);
+
+      const cands = [];
+      for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++){
+        const bx = ix0+dx, by = iy0+dy;
+        if (bx<0||bx>=gx||by<0||by>=gy) continue;
+        for (const i of grid[by*gx+bx]){
+          const ddx = flow.lon[i]-lon, ddy = flow.lat[i]-lat;
+          cands.push([ddx*ddx+ddy*ddy, i]);
+        }
+      }
+      cands.sort((a,b)=>a[0]-b[0]);
+
+      const MAX_IDW_D2 = 0.10 * 0.10;
+      if (!cands.length || cands[0][0] > MAX_IDW_D2) {
+        // no nearby data
+      } else {
+
+      let wu=0, wv=0, wsum=0;
+      for (let k=0; k<Math.min(K, cands.length); k++){
+        const [d2, i] = cands[k];
+        const u = flow.u[i], v = flow.v[i];
+        if (!Number.isFinite(u)||!Number.isFinite(v)) continue;
+        const w = 1/Math.max(1e-12, Math.sqrt(d2));
+        wu += u*w; wv += v*w; wsum += w;
+      }
+
+      let isOcean = !hasTris;
+      if (hasTris) {
+        const tix = clamp(Math.floor((lon - minLon) / tmdx), 0, tmgx - 1);
+        const tiy = clamp(Math.floor((lat - minLat) / tmdy), 0, tmgy - 1);
+        const tlist = triGrid[tiy * tmgx + tix];
+        for (const ti of tlist) {
+          const [a, b, c] = flow.triangles[ti];
+          const ax = flow.lon[a], ay = flow.lat[a];
+          const bx = flow.lon[b], by = flow.lat[b];
+          const cx = flow.lon[c], cy = flow.lat[c];
+          const d1  = (lon - bx) * (ay - by) - (ax - bx) * (lat - by);
+          const d2t = (lon - cx) * (by - cy) - (bx - cx) * (lat - cy);
+          const d3  = (lon - ax) * (cy - ay) - (cx - ax) * (lat - ay);
+          const hasNeg = d1 < 0 || d2t < 0 || d3 < 0;
+          const hasPos = d1 > 0 || d2t > 0 || d3 > 0;
+          if (!(hasNeg && hasPos)) { isOcean = true; break; }
+        }
+      }
+
+      const tidx = row*GW + col;
+      const pidx = tidx*2;
+      if (wsum > 0 && isOcean){
+        data[pidx]   = wu/wsum;
+        data[pidx+1] = wv/wsum;
+        valid[tidx] = 1;
+      }
+      }
+    }
+  }
+
+  const MIN_COMPONENT_TEXELS = 64;
+  const seen = new Uint8Array(texelCount);
+  const queue = new Int32Array(texelCount);
+  const component = new Int32Array(texelCount);
+  const nb4 = [-1, 1, -GW, GW];
+  for (let i = 0; i < texelCount; i++) {
+    if (!valid[i] || seen[i]) continue;
+    let qh = 0, qt = 0, cc = 0;
+    queue[qt++] = i;
+    seen[i] = 1;
+    while (qh < qt) {
+      const cur = queue[qh++];
+      component[cc++] = cur;
+      const cx = cur % GW;
+      const cy = Math.floor(cur / GW);
+      for (let n = 0; n < 4; n++) {
+        const nb = cur + nb4[n];
+        if (n === 0 && cx === 0) continue;
+        if (n === 1 && cx === GW - 1) continue;
+        if (n === 2 && cy === 0) continue;
+        if (n === 3 && cy === GH - 1) continue;
+        if (!valid[nb] || seen[nb]) continue;
+        seen[nb] = 1;
+        queue[qt++] = nb;
+      }
+    }
+    if (cc < MIN_COMPONENT_TEXELS) {
+      for (let k = 0; k < cc; k++) {
+        const tidx = component[k];
+        valid[tidx] = 0;
+        data[tidx*2] = 0.0;
+        data[tidx*2+1] = 0.0;
+      }
+    }
+  }
+
+  for (let row = 0; row < GH; row++) {
+    for (let col = 0; col < GW; col++) {
+      const tidx = row*GW + col;
+      if (!valid[tidx]) continue;
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = row + dy;
+        if (yy < 0 || yy >= GH) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = col + dx;
+          if (xx < 0 || xx >= GW) continue;
+          if (valid[yy*GW + xx]) n++;
+        }
+      }
+      const conf = n / 9.0;
+      const edge = Math.max(0, Math.min(1, (conf - 0.35) / 0.50));
+      const pidx = tidx*2;
+      data[pidx] *= edge;
+      data[pidx+1] *= edge;
+      if (edge < 0.12) {
+        data[pidx] = 0.0;
+        data[pidx+1] = 0.0;
+        valid[tidx] = 0;
+      }
+    }
+  }
+
+  const windFilter = extFloatLin ? gl.LINEAR : gl.NEAREST;
+  const tex = makeTexture(GW, GH, gl.RG32F, gl.RG, gl.FLOAT, data, windFilter);
+  return { tex };
+}
+
+function initFlowBakeMesh(mesh){
+  flowBakeReady = false;
+  flowBakeIdxCount = 0;
+  flowBakeVelData = null;
+  if (!canRenderFloat) return;
+  if (!mesh) return;
+  const lon = mesh.lon;
+  const lat = mesh.lat;
+  if (!Array.isArray(lon) && !(lon instanceof Float32Array)) return;
+  if (!Array.isArray(lat) && !(lat instanceof Float32Array)) return;
+  if (!Array.isArray(mesh.triangles) || !mesh.triangles.length) return;
+  const n = lon.length;
+  if (!n) return;
+  if (!Number.isFinite(domainSpan[0]) || !Number.isFinite(domainSpan[1]) || domainSpan[0] <= 0 || domainSpan[1] <= 0) return;
+
+  const uv = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    uv[i * 2]     = (mesh.lon[i] - domainMin[0]) / domainSpan[0];
+    uv[i * 2 + 1] = (mesh.lat[i] - domainMin[1]) / domainSpan[1];
+  }
+
+  const triCount = mesh.triangles.length;
+  // Use Uint32Array so node counts > 65535 work correctly (WebGL2 supports UNSIGNED_INT)
+  const idx = new Uint32Array(triCount * 3);
+  for (let t = 0; t < triCount; t++) {
+    const tri = mesh.triangles[t];
+    idx[t * 3]     = tri[0];
+    idx[t * 3 + 1] = tri[1];
+    idx[t * 3 + 2] = tri[2];
+  }
+
+  flowBakeVAO = gl.createVertexArray();
+  gl.bindVertexArray(flowBakeVAO);
+
+  const uvBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  flowBakeVelBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, flowBakeVelBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, n * 2 * 4, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+
+  flowBakeIdxCount = idx.length;
+  flowBakeVelData = new Float32Array(n * 2);
+  flowBakeReady = true;
+  hudLog(`Flow field bake: GPU mesh raster enabled (${triCount} tris)`);
+}
+
+function buildWindTextureGPU(flow){
+  if (!flowBakeReady || !flowBakeVAO || !flowBakeVelBuf || !flowBakeIdxCount) return null;
+  const n = flow.lon.length;
+  if (flowBakeVelData.length !== n * 2) return null;
+  if (!flow.u || !flow.v || flow.u.length !== n || flow.v.length !== n) return null;
+
+  for (let i = 0; i < n; i++) {
+    const u = flow.u[i], v = flow.v[i];
+    flowBakeVelData[i * 2]     = Number.isFinite(u) ? u : 0.0;
+    flowBakeVelData[i * 2 + 1] = Number.isFinite(v) ? v : 0.0;
+  }
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, flowBakeVelBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, flowBakeVelData);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+  const windFilter = extFloatLin ? gl.LINEAR : gl.NEAREST;
+  const tex = extFloat
+    ? makeTexture(WIND_RES, WIND_RES, gl.RGBA32F, gl.RGBA, gl.FLOAT, null, windFilter)
+    : makeTexture(WIND_RES, WIND_RES, gl.RGBA16F, gl.RGBA, gl.FLOAT, null, windFilter);
+  const fbo = makeFBO(tex);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.viewport(0, 0, WIND_RES, WIND_RES);
+  gl.disable(gl.BLEND);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(flowBakeProg);
+  gl.bindVertexArray(flowBakeVAO);
+  gl.drawElements(gl.TRIANGLES, flowBakeIdxCount, gl.UNSIGNED_INT, 0);
+  gl.bindVertexArray(null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fbo);
+
+  return { tex };
+}
+
+function buildFlowTexture(flow){
+  const gpu = buildWindTextureGPU(flow);
+  if (gpu) return gpu;
+  return buildWindTexture(flow);
+}
+
+// ─── Particle textures ───────────────────────────────────────────────────────
+const particleUseQuantized = !extFloat && !extHalfFloat;
+if (particleUseQuantized) hudLog('⚠ RGBA8 quantized particle storage active');
+function initParticleTextures(){
+  const N = PARTICLE_RES * PARTICLE_RES;
+  let fmt, typ;
+  if (extFloat)          { fmt = gl.RGBA32F; typ = gl.FLOAT; }
+  else if (extHalfFloat) { fmt = gl.RGBA16F; typ = gl.FLOAT; }
+  else                   { fmt = gl.RGBA8;   typ = gl.UNSIGNED_BYTE; }
+
+  for (let i = 0; i < 2; i++){
+    let data;
+    if (particleUseQuantized){
+      data = new Uint8Array(N * 4);
+      for (let p = 0; p < N; p++){
+        data[p*4]   = Math.floor(Math.random() * 256);
+        data[p*4+1] = Math.floor(Math.random() * 256);
+        data[p*4+2] = Math.floor(Math.random() * 256);
+        data[p*4+3] = 0;
+      }
+    } else {
+      data = new Float32Array(N * 4);
+      for (let p = 0; p < N; p++){
+        data[p*4]   = Math.random();
+        data[p*4+1] = Math.random();
+        data[p*4+2] = Math.random();
+        data[p*4+3] = 0;
+      }
+    }
+    particleTex[i] = makeTexture(PARTICLE_RES, PARTICLE_RES, fmt, gl.RGBA, typ, data, gl.NEAREST);
+    particleFBO[i] = makeFBO(particleTex[i]);
+  }
+}
+
+function initScreenTextures(w, h){
+  for (let i=0;i<2;i++){
+    if (trailTex[i]) gl.deleteTexture(trailTex[i]);
+    if (trailFBO[i]) gl.deleteFramebuffer(trailFBO[i]);
+  }
+  if (linesTex) gl.deleteTexture(linesTex);
+  if (linesFBO) gl.deleteFramebuffer(linesFBO);
+
+  for (let i = 0; i < 2; i++){
+    // Use LINEAR (not LINEAR_MIPMAP_LINEAR) at creation — mipmaps don't exist yet
+    // and LINEAR_MIPMAP_LINEAR on a mipmap-incomplete texture gives GL_INVALID_ENUM.
+    // generateMipmap() is called after each composite pass, at which point the
+    // sampler works correctly because the full mip chain is present.
+    trailTex[i] = makeTexture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.LINEAR);
+    trailFBO[i] = makeFBO(trailTex[i]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[i]);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // Now upgrade to LINEAR_MIPMAP_LINEAR — mip levels will be generated after first render
+    gl.bindTexture(gl.TEXTURE_2D, trailTex[i]);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+  linesTex = makeTexture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.NEAREST);
+  linesFBO = makeFBO(linesTex);
+}
+
+function resizeCanvas(){
+  const dpr = window.devicePixelRatio || 1;
+  const w   = Math.floor(window.innerWidth  * dpr);
+  const h   = Math.floor(window.innerHeight * dpr);
+  if (w === W && h === H) return;
+  W = w; H = h;
+  canvas.width  = w; canvas.style.width  = window.innerWidth  + 'px';
+  canvas.height = h; canvas.style.height = window.innerHeight + 'px';
+  if (trailFBO[0]) initScreenTextures(w, h);
+}
+window.addEventListener('resize', resizeCanvas);
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+function getProjectionUniforms(){
+  const zoom      = map.getZoom();
+  const worldSize = 512 * Math.pow(2, zoom);
+  const { lng, lat } = map.getCenter();
+  const sinLat    = Math.sin(lat * Math.PI / 180);
+  const cx        = lng / 360 + 0.5;
+  const cy        = 0.5 - 0.25 * Math.log((1+sinLat)/(1-sinLat)) / Math.PI;
+  return { worldSize, cx, cy };
+}
+
+// ─── CPU IDW for mouse tooltip ────────────────────────────────────────────────
+function finiteMinMax(arr){
+  let lo=Infinity, hi=-Infinity;
+  for (const x of arr){ if(!Number.isFinite(x))continue; if(x<lo)lo=x; if(x>hi)hi=x; }
+  return [lo, hi];
+}
+function buildBins(flow){
+  const n = flow.lon.length;
+  const [minLon,maxLon]=[...finiteMinMax(flow.lon)];
+  const [minLat,maxLat]=[...finiteMinMax(flow.lat)];
+  const spanLon=maxLon-minLon, spanLat=maxLat-minLat;
+  if(spanLon<=0||spanLat<=0||!Number.isFinite(minLon)){bins=[];binMeta=null;return;}
+  const gx=120,gy=120;
+  const dx=spanLon/gx, dy=spanLat/gy;
+  const grid=Array.from({length:gx*gy},()=>[]);
+  const idx=(x,y)=>Math.max(0,Math.min(gy-1,Math.floor((y-minLat)/dy)))*gx+Math.max(0,Math.min(gx-1,Math.floor((x-minLon)/dx)));
+  for(let i=0;i<n;i++){
+    const x=flow.lon[i],y=flow.lat[i];
+    if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+    grid[idx(x,y)].push(i);
+  }
+  bins=grid; binMeta={minLon,minLat,gx,gy,dx,dy};
+}
+function sampleUV_IDW(lon, lat, k=6, uArr=null, vArr=null){
+  if(!binMeta||!bins||!flowData)return null;
+  const uData = uArr || flowData.u;
+  const vData = vArr || flowData.v;
+  const {minLon,minLat,gx,gy,dx,dy}=binMeta;
+  const ix=Math.max(0,Math.min(gx-1,Math.floor((lon-minLon)/dx)));
+  const iy=Math.max(0,Math.min(gy-1,Math.floor((lat-minLat)/dy)));
+  const cands=[];
+  for(let oy=-1;oy<=1;oy++) for(let ox=-1;ox<=1;ox++){
+    const nx=ix+ox,ny=iy+oy;
+    if(nx<0||nx>=gx||ny<0||ny>=gy)continue;
+    for(const i of bins[ny*gx+nx]){
+      const d2=(flowData.lon[i]-lon)**2+(flowData.lat[i]-lat)**2;
+      cands.push([d2,i]);
+    }
+  }
+  if(!cands.length)return null;
+  cands.sort((a,b)=>a[0]-b[0]);
+  let wsum=0,usum=0,vsum=0;
+  for(let c=0;c<Math.min(k,cands.length);c++){
+    const[d2,i]=cands[c];
+    if(i>=uData.length||i>=vData.length)continue;
+    const u=uData[i],v=vData[i];
+    if(!Number.isFinite(u)||!Number.isFinite(v))continue;
+    const w=1/Math.max(1e-12,Math.sqrt(d2));
+    usum+=u*w;vsum+=v*w;wsum+=w;
+  }
+  return wsum>0?{u:usum/wsum,v:vsum/wsum}:null;
+}
+
+// ─── Legend ──────────────────────────────────────────────────────────────────
+function setupLegend(){ setLegendGradient(false); }
+function setLegendGradient(isWave){
+  const ramp = isWave
+    ? [[8,20,135],[5,145,185],[25,165,45],[225,215,15],[185,10,10]]
+    : [[36,104,180],[69,162,196],[128,205,193],[255,255,191],[254,174,97],[215,25,28],[140,0,38]];
+  const n = Math.max(1, ramp.length - 1);
+  const stops = ramp.map((c, i) => `rgb(${c.join(',')}) ${((i / n) * 100).toFixed(0)}%`).join(',');
+  document.getElementById('gradient-bar').style.background = `linear-gradient(to right,${stops})`;
+}
+const legendEls = {
+  title: document.getElementById('legend-title'),
+  unit:  document.getElementById('legend-unit'),
+  l0:    document.getElementById('legend-l0'),
+  l1:    document.getElementById('legend-l1'),
+  l2:    document.getElementById('legend-l2'),
+  l3:    document.getElementById('legend-l3'),
+  l4:    document.getElementById('legend-l4'),
+  l5:    document.getElementById('legend-l5'),
+};
+let legendValues = [0, 5, 10, 15, 25, 35];
+let legendAnimToken = 0;
+
+function formatLegendValue(v, isWave, isLast){
+  if (!Number.isFinite(v)) return '--';
+  let txt;
+  if (isWave) txt = v < 1 ? v.toFixed(2) : v.toFixed(1);
+  else txt = v < 10 ? v.toFixed(1) : v.toFixed(0);
+  return isLast ? `${txt}+` : txt;
+}
+
+function animateLegendTo(targets, isWave){
+  const maxDelta = targets.reduce((m, t, i) => Math.max(m, Math.abs(t - legendValues[i])), 0);
+  if (maxDelta < 0.005) return;
+  const start = legendValues.slice();
+  const token = ++legendAnimToken;
+  const durationMs = 260;
+  const t0 = performance.now();
+  const step = now => {
+    if (token !== legendAnimToken) return;
+    const u = Math.min(1, (now - t0) / durationMs);
+    const eased = 1 - Math.pow(1 - u, 3);
+    legendValues = start.map((s, i) => s + (targets[i] - s) * eased);
+    legendEls.l0.textContent = formatLegendValue(legendValues[0], isWave, false);
+    legendEls.l1.textContent = formatLegendValue(legendValues[1], isWave, false);
+    legendEls.l2.textContent = formatLegendValue(legendValues[2], isWave, false);
+    legendEls.l3.textContent = formatLegendValue(legendValues[3], isWave, false);
+    legendEls.l4.textContent = formatLegendValue(legendValues[4], isWave, false);
+    legendEls.l5.textContent = formatLegendValue(legendValues[5], isWave, true);
+    if (u < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function updateLegendForField(){
+  const isWave = activeField === 'wave';
+  setLegendGradient(isWave);
+  if (isWave) {
+    const lo = speedStatsDisplayed.hs.lo;
+    const r  = speedStatsDisplayed.hs.range;
+    const targets = [lo, lo + r*0.2, lo + r*0.4, lo + r*0.6, lo + r*0.8, lo + r];
+    legendEls.title.textContent = 'Sig. Wave Height';
+    legendEls.unit.textContent  = 'm';
+    animateLegendTo(targets, false);
+  } else {
+    const stats = speedStats.wind;
+    const lo = Math.max(0, stats.lo);
+    const r  = Math.max(0.001, stats.range);
+    const targets = [lo, lo + r * 0.2, lo + r * 0.4, lo + r * 0.6, lo + r * 0.8, lo + r];
+    legendEls.title.textContent = 'Wind Speed';
+    legendEls.unit.textContent  = 'm/s';
+    animateLegendTo(targets, false);
+  }
+}
+
+function destroyParticleTextures(){
+  for (let i = 0; i < 2; i++){
+    if (particleTex[i]) gl.deleteTexture(particleTex[i]);
+    if (particleFBO[i]) gl.deleteFramebuffer(particleFBO[i]);
+    particleTex[i] = null;
+    particleFBO[i] = null;
+  }
+}
+
+function setField(field){
+  if (field === activeField) return;
+  activeField = field;
+  document.getElementById('btn-wind').classList.toggle('active', field === 'wind');
+  document.getElementById('btn-wave').classList.toggle('active', field === 'wave');
+  updateLegendForField();
+  clearTrailNext = true;
+  destroyParticleTextures();
+  initParticleTextures();
+}
+
+function setGuidedMode(state){
+  guidedMode = !!state;
+  const btn = document.getElementById('btn-guided');
+  btn.classList.toggle('active', guidedMode);
+  btn.textContent = guidedMode ? 'Guided: On' : 'Guided: Off';
+}
+
+// ─── FPS ─────────────────────────────────────────────────────────────────────
+let fpsTimes=[]; let lastNow=performance.now();
+function trackFPS(){
+  const now=performance.now();
+  fpsTimes.push(1000/(now-lastNow)); lastNow=now;
+  if(fpsTimes.length>60)fpsTimes.shift();
+  if(fpsTimes.length%30===0){
+    const fps=fpsTimes.reduce((a,b)=>a+b,0)/fpsTimes.length;
+    document.getElementById('fps-value').textContent=Math.round(fps);
+    document.getElementById('particle-count').textContent=PARTICLE_RES*PARTICLE_RES;
+  }
+}
+
+// ─── Main load & render ──────────────────────────────────────────────────────
+let domainMin=[0,0], domainSpan=[1,1];
+let speedX=0, speedY=0;
+let clearTrailNext=false;
+
+function updateTimeUI(t){
+  const nT = meshData ? meshData.meta.n_times : 205;
+  document.getElementById('time-slider').value = t;
+  document.getElementById('time-step').textContent = `t ${t}/${nT-1}`;
+  const iso = (meshData && meshData.times) ? meshData.times[t] : '';
+  document.getElementById('time-label').textContent =
+    iso ? iso.replace('T',' ').replace('Z','') + ' UTC' : `step ${t}`;
+}
+
+function getStepHours(t){
+  if (!timeMs || !meshData) return 1;
+  const nT = meshData.meta.n_times;
+  const a = timeMs[((t % nT) + nT) % nT];
+  const b = timeMs[(((t + 1) % nT) + nT) % nT];
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 1;
+  let dtHours = (b - a) / 3600000;
+  if (dtHours <= 0) {
+    const aPrev = timeMs[((( t - 1) % nT) + nT) % nT];
+    const dtPrev = (a - aPrev) / 3600000;
+    dtHours = dtPrev > 0 ? dtPrev : 1;
+  }
+  return Math.max(1 / 60, dtHours);
+}
+
+function buildTextureFromFlow(fd){
+  const windTex = buildFlowTexture(fd).tex;
+  let waveTex = null;
+  if (fd.u_wave && fd.v_wave) {
+    waveTex = buildFlowTexture({
+      lon: fd.lon, lat: fd.lat,
+      u: fd.u_wave, v: fd.v_wave,
+      triangles: fd.triangles,
+    }).tex;
+  }
+  let hsTex = null;
+  if (fd.scalar && fd.scalar.length) {
+    const zeros = new Float32Array(fd.scalar.length);  // TypedArray zeros
+    hsTex = buildFlowTexture({
+      lon: fd.lon, lat: fd.lat,
+      u: fd.scalar, v: zeros,
+      triangles: fd.triangles,
+    }).tex;
+  }
+  return { windTex, waveTex, hsTex };
+}
+
+function mergeStep(stepJson){
+  return {
+    lon:    meshData.lon,
+    lat:    meshData.lat,
+    meta:   Object.assign({}, meshData.meta, stepJson.meta),
+    u:      stepJson.u,
+    v:      stepJson.v,
+    u_wave: stepJson.u_wave,
+    v_wave: stepJson.v_wave,
+    scalar: stepJson.scalar,
+    ...(meshData.triangles ? { triangles: meshData.triangles } : {}),
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  DATA LOADING — ZARR edition
+//  The three functions below replace the JSON fetch equivalents.
+//  All GPU / render code above and below is unchanged from index.html.
+// ═══════════════════════════════════════════════════════════════════
+
+// ── Texture ring-buffer: fetch one timestep from Zarr into cache ──────────────
+async function fetchIntoCache(t) {
+  const nT = meshData ? meshData.meta.n_times : 205;
+  t = ((t % nT) + nT) % nT;
+  if (texCache.has(t) || _fetchingSet.has(t)) return;
+  _fetchingSet.add(t);
+  try {
+    const fd = mergeStep(await readZarrStep(t));
+    const { windTex, waveTex, hsTex } = buildTextureFromFlow(fd);
+    // Indices the render loop currently binds (cubic: m1, 0, p1, p2)
+    // These must NEVER be evicted — deleting them produces dangling GL references.
+    const activeSet = new Set([
+      ((currentTimeIdx - 1) % nT + nT) % nT,
+      currentTimeIdx % nT,
+      (currentTimeIdx + 1) % nT,
+      (currentTimeIdx + 2) % nT,
+    ]);
+    if (texCache.size >= TEX_CACHE_SIZE) {
+      let evicted = false;
+      for (const [k, v] of texCache) {
+        if (activeSet.has(k)) continue;           // never evict a live texture
+        const behind = ((currentTimeIdx - k) % nT + nT) % nT;
+        if (behind > LOOKAHEAD) {
+          if (v.windTex) gl.deleteTexture(v.windTex);
+          if (v.waveTex) gl.deleteTexture(v.waveTex);
+          if (v.hsTex)   gl.deleteTexture(v.hsTex);
+          texCache.delete(k);
+          evicted = true;
+          break;
+        }
+      }
+      // Fallback: evict oldest non-active entry to prevent unbounded growth.
+      if (!evicted) {
+        for (const [k, v] of texCache) {
+          if (activeSet.has(k)) continue;         // skip live entries
+          if (v.windTex) gl.deleteTexture(v.windTex);
+          if (v.waveTex) gl.deleteTexture(v.waveTex);
+          if (v.hsTex)   gl.deleteTexture(v.hsTex);
+          texCache.delete(k);
+          evicted = true;
+          break;
+        }
+        // If every entry is active (tiny nT), just grow the cache — don't delete anything.
+      }
+    }
+    texCache.set(t, { windTex, waveTex, hsTex, flowData: fd });
+    // Fill B slot if it was the missing next timestep
+    if (t === (currentTimeIdx + 1) % nT && windTexB === null) {
+      const entry = texCache.get(t);
+      windTexB = entry.windTex; waveTexB = entry.waveTex; hsTexB = entry.hsTex; flowDataB = entry.flowData;
+    }
+  } finally {
+    _fetchingSet.delete(t);
+  }
+}
+
+// Kick off LOOKAHEAD fetches ahead of fromT
+function prefetchAhead(fromT) {
+  const nT = meshData ? meshData.meta.n_times : 205;
+  for (let i = 1; i <= LOOKAHEAD; i++) fetchIntoCache((fromT + i) % nT);
+}
+
+// ── Hard jump to a specific timestep (slider scrub) ──────────────────────────
+let _loadingStep = false;
+let _pendingStep = null;
+async function switchTimestep(t){
+  if (_loadingStep) { _pendingStep = t; return; }
+  _loadingStep = true;
+  try {
+    const nT = meshData ? meshData.meta.n_times : 205;
+    t = ((t % nT) + nT) % nT;
+    currentTimeIdx = t;
+    const tB = (t + 1) % nT;
+
+    let entryA = texCache.get(t);
+    if (!entryA) {
+      // ── ZARR: replace fetch('./niue_flow_t${t}.json') ──
+      const fd = mergeStep(await readZarrStep(t));
+      const { windTex, waveTex, hsTex } = buildTextureFromFlow(fd);
+      texCache.set(t, { windTex, waveTex, hsTex, flowData: fd });
+      entryA = texCache.get(t);
+    }
+    windTexA = entryA.windTex; waveTexA = entryA.waveTex; hsTexA = entryA.hsTex; flowData = entryA.flowData;
+    texAlpha = 0;
+    recomputeSpeedStatsFromFlow(flowData);
+
+    const entryB = texCache.get(tB);
+    if (entryB) {
+      windTexB = entryB.windTex; waveTexB = entryB.waveTex; hsTexB = entryB.hsTex; flowDataB = entryB.flowData;
+    } else {
+      windTexB = null; waveTexB = null; hsTexB = null; flowDataB = null;
+      fetchIntoCache(tB);
+    }
+
+    prefetchAhead(t);
+    clearTrailNext = true;
+    destroyParticleTextures();
+    initParticleTextures();
+    updateTimeUI(t);
+  } finally {
+    _loadingStep = false;
+    if (_pendingStep !== null) {
+      const pending = _pendingStep;
+      _pendingStep = null;
+      switchTimestep(pending);
+    }
+  }
+}
+
+function setPlaying(state){
+  isPlaying = state;
+  document.getElementById('btn-playpause').textContent = isPlaying ? '⏸' : '▶';
+}
+
+function setPlaybackSpeed(mult){
+  playbackSpeed = mult;
+  const btn = document.getElementById('btn-speed');
+  if (btn) btn.textContent = `×${mult}`;
+}
+
+// ── Initial load: opens the Zarr store, reads mesh metadata, bootstraps A & B ─
+async function loadMesh(){
+  hudLog('Opening Zarr store (niue_forecast.zarr/) …');
+
+  // zarr.HTTPStore requires an absolute URL — build one from the current page origin
+  const storeUrl = new URL('./niue_forecast.zarr', window.location.href).href;
+  const store = new zarr.HTTPStore(storeUrl);
+
+  // Open root group and read attributes (times list + meta dict)
+  // zarr.js 0.5.x API: openGroup(store, path, mode) — positional args
+  //                    openArray({ store, path, mode }) — single options object
+  const root  = await zarr.openGroup(store, '', 'r');
+  const attrs = await root.attrs.asObject();
+
+  // Open all array handles — metadata only, no data fetched yet
+  const [lonArr, latArr, triArr] = await Promise.all([
+    zarr.openArray({ store, path: 'lon',       mode: 'r' }),
+    zarr.openArray({ store, path: 'lat',       mode: 'r' }),
+    zarr.openArray({ store, path: 'triangles', mode: 'r' }).catch(() => null),
+  ]);
+  _zarrU      = await zarr.openArray({ store, path: 'u',      mode: 'r' });
+  _zarrV      = await zarr.openArray({ store, path: 'v',      mode: 'r' });
+  _zarrUWave  = await zarr.openArray({ store, path: 'u_wave', mode: 'r' }).catch(() => null);
+  _zarrVWave  = await zarr.openArray({ store, path: 'v_wave', mode: 'r' }).catch(() => null);
+  _zarrScalar = await zarr.openArray({ store, path: 'scalar', mode: 'r' }).catch(() => null);
+
+  // Read the small mesh arrays (lon/lat ≈ 7433 × 4 bytes = 30 KB each)
+  const [lonSlice, latSlice] = await Promise.all([lonArr.get(null), latArr.get(null)]);
+  const lon = lonSlice.data;   // Float32Array
+  const lat = latSlice.data;   // Float32Array
+
+  // Convert zarr triangles → nested [[a,b,c], …] for existing code.
+  // Three possible layouts from zarr.js 0.5.x:
+  //   A) shape=[n*3]      flat 1-D store  → d is Int32Array(n*3)
+  //   B) shape=[n,3], 2-D flat buffer     → d is Int32Array(n*3)
+  //   C) shape=[n,3], 2-D array-of-rows   → d is Array(n) of TypedArray[3]
+  let triangles;
+  if (triArr) {
+    const triSlice = await triArr.get(null);
+    const is1D  = triSlice.shape.length === 1;
+    const nTris = is1D ? triSlice.shape[0] / 3 : triSlice.shape[0];
+    const d = triSlice.data;
+    triangles = [];
+    if (is1D || d.length === nTris * 3) {
+      // cases A and B: flat Int32Array
+      for (let i = 0; i < nTris; i++)
+        triangles.push([d[i * 3], d[i * 3 + 1], d[i * 3 + 2]]);
+    } else {
+      // case C: zarr.js 0.5.x 2-D NestedArray — d[i] is TypedArray [a, b, c]
+      for (let i = 0; i < nTris; i++)
+        triangles.push([d[i][0], d[i][1], d[i][2]]);
+    }
+  }
+
+  meshData = {
+    lon,
+    lat,
+    times: attrs.times,
+    meta:  attrs.meta,
+    ...(triangles ? { triangles } : {}),
+  };
+  timeMs = Array.isArray(meshData.times)
+    ? meshData.times.map(t => Date.parse(t))
+    : null;
+
+  buildBins(meshData);
+
+  const [minLon, maxLon] = finiteMinMax(meshData.lon);
+  const [minLat, maxLat] = finiteMinMax(meshData.lat);
+  domainMin  = [minLon, minLat];
+  domainSpan = [maxLon - minLon, maxLat - minLat];
+  // initFlowBakeMesh now has valid domainMin/domainSpan
+  initFlowBakeMesh(meshData);
+
+  const METERS_PER_DEGREE = 111320, FPS = 60.0;
+  const lat_c = (minLat + maxLat) / 2;
+  speedX = SPEED_FACTOR / (FPS * METERS_PER_DEGREE * Math.cos(lat_c * Math.PI / 180) * domainSpan[0]);
+  speedY = SPEED_FACTOR / (FPS * METERS_PER_DEGREE * domainSpan[1]);
+  waveSpeedX = speedX; waveSpeedY = speedY;
+
+  const nT = meshData.meta.n_times;
+  document.getElementById('time-slider').max = nT - 1;
+
+  hudLog(`Zarr: ${nT} steps · ${lon.length} nodes — loading t=0,1 …`);
+
+  // Load t=0 and t=1 in parallel — same as old JSON loadMesh path
+  const [fdA, fdB] = await Promise.all([
+    readZarrStep(0).then(mergeStep),
+    readZarrStep(1).then(mergeStep),
+  ]);
+  const texA = buildTextureFromFlow(fdA);
+  const texB = buildTextureFromFlow(fdB);
+  texCache.set(0, { windTex: texA.windTex, waveTex: texA.waveTex, hsTex: texA.hsTex, flowData: fdA });
+  texCache.set(1, { windTex: texB.windTex, waveTex: texB.waveTex, hsTex: texB.hsTex, flowData: fdB });
+  windTexA = texA.windTex; waveTexA = texA.waveTex; hsTexA = texA.hsTex;
+  windTexB = texB.windTex; waveTexB = texB.waveTex; hsTexB = texB.hsTex;
+  flowData = fdA; flowDataB = fdB; texAlpha = 0;
+  currentTimeIdx = 0;
+  updateTimeUI(0);
+  prefetchAhead(0);
+
+  recomputeSpeedStatsFromFlow(flowData);
+  speedStatsDisplayed.wind = { ...speedStats.wind };
+  speedStatsDisplayed.wave = { ...speedStats.wave };
+  speedStatsDisplayed.hs   = { ...speedStats.hs   };
+  updateLegendForField();
+
+  hudLog(`${nT} timesteps | cubic temporal interpolation active | ${PARTICLE_RES * PARTICLE_RES} particles`);
+}
+
+// ─── Speed stats ─────────────────────────────────────────────────────────────
+function recomputeSpeedStatsFromFlow(fd){
+  const calc = (uArr, vArr, fallback) => {
+    if (!uArr || !vArr || !uArr.length || !vArr.length) return fallback;
+    const speeds = [];
+    for (let i = 0; i < uArr.length; i++) {
+      const s = Math.hypot(uArr[i], vArr[i]);
+      if (Number.isFinite(s)) speeds.push(s);
+    }
+    if (speeds.length <= 10) return fallback;
+    const mean = speeds.reduce((a,b)=>a+b,0)/speeds.length;
+    const sigma = Math.sqrt(speeds.reduce((a,s)=>a+(s-mean)*(s-mean),0)/speeds.length);
+    return { lo: Math.max(0, mean - 2*sigma), range: Math.max(0.1, 4*sigma) };
+  };
+  speedStats.wind = calc(fd.u, fd.v, speedStats.wind);
+  speedStats.wave = calc(fd.u_wave, fd.v_wave, speedStats.wave);
+  if (fd.scalar && fd.scalar.length > 10) {
+    const vals = Array.from(fd.scalar).filter(Number.isFinite);
+    const mean = vals.reduce((a,b) => a + b, 0) / vals.length;
+    const sigma = Math.sqrt(vals.reduce((a,s) => a + (s - mean) * (s - mean), 0) / vals.length);
+    speedStats.hs = { lo: Math.max(0, mean - 2 * sigma), range: Math.max(0.05, 4 * sigma) };
+  }
+  if (activeField === 'wind') {
+    hudLog(`Wind stretch: lo=${speedStats.wind.lo.toFixed(1)} range=${speedStats.wind.range.toFixed(1)} m/s`);
+  } else {
+    hudLog(`Wave stretch: lo=${speedStats.wave.lo.toFixed(1)} range=${speedStats.wave.range.toFixed(1)} W/m`);
+  }
+  updateLegendForField();
+}
+
+function getCachedFieldTexture(timeIdx, isWave){
+  if (!meshData) return null;
+  const nT = meshData.meta.n_times;
+  const idx = ((timeIdx % nT) + nT) % nT;
+  const entry = texCache.get(idx);
+  if (!entry) return null;
+  return isWave ? entry.waveTex || null : entry.windTex || null;
+}
+
+function computeFlowHotspot(fd, isWave){
+  const u = isWave ? fd.u_wave : fd.u;
+  const v = isWave ? fd.v_wave : fd.v;
+  if (!u || !v || !fd.lon || !fd.lat) return null;
+  let best = -Infinity, bestIdx = -1;
+  const stride = 3;
+  for (let i = 0; i < u.length; i += stride){
+    const s = Math.hypot(u[i], v[i]);
+    if (Number.isFinite(s) && s > best){ best = s; bestIdx = i; }
+  }
+  if (bestIdx < 0) return null;
+  return { lon: fd.lon[bestIdx], lat: fd.lat[bestIdx] };
+}
+
+function maybeRunGuidedCamera(nowMs){
+  if (!guidedMode || !isPlaying || !flowData) return;
+  if (nowMs - lastGuidedMoveMs < 9000) return;
+  if (nowMs - lastUserInteractMs < 5000) return;
+  const spot = computeFlowHotspot(flowData, activeField === 'wave');
+  if (!spot || !Number.isFinite(spot.lon) || !Number.isFinite(spot.lat)) return;
+  const targetZoom = Math.max(7.1, Math.min(9.4, map.getZoom() + (Math.random() * 0.6 - 0.3)));
+  map.easeTo({ center: [spot.lon, spot.lat], zoom: targetZoom, duration: 7000, essential: true });
+  lastGuidedMoveMs = nowMs;
+}
+
+// ─── Per-frame render ─────────────────────────────────────────────────────────
+let randSeed  = 0;
+let frameCount = 0;
+
+function render(now){
+  requestAnimationFrame(render);
+  trackFPS();
+  const dtSec = Math.min(0.05, Math.max(0.001, (now - lastFrameMs) / 1000));
+  lastFrameMs = now;
+  const dtScale = dtSec * BASE_SIM_FPS;
+  const motionTarget = map.isMoving() ? 1 : 0;
+  cameraMotionBlend += (motionTarget - cameraMotionBlend) * Math.min(1, dtScale * 0.22);
+  maybeRunGuidedCamera(now);
+  maybeUpdateLOD(now);
+
+  if (!windTexA) return;
+
+  const nT = meshData ? meshData.meta.n_times : 205;
+  const nextIdx = (currentTimeIdx + 1) % nT;
+  if (!windTexB && texCache.has(nextIdx)) {
+    const nextEntry = texCache.get(nextIdx);
+    windTexB = nextEntry.windTex;
+    waveTexB = nextEntry.waveTex;
+    hsTexB   = nextEntry.hsTex;
+    flowDataB = nextEntry.flowData;
+  } else if (!windTexB) {
+    fetchIntoCache(nextIdx);
+  }
+
+  if (isPlaying && windTexB) {
+    const stepDurationSec = (STEP_DURATION_SEC * getStepHours(currentTimeIdx)) / playbackSpeed;
+    texAlpha += dtSec / Math.max(0.01, stepDurationSec);
+    while (texAlpha >= 1.0) {
+      texAlpha -= 1.0;
+      windTexA = windTexB;  windTexB = null;
+      waveTexA = waveTexB;  waveTexB = null;
+      hsTexA   = hsTexB;    hsTexB   = null;
+      flowData = flowDataB; flowDataB = null;
+      recomputeSpeedStatsFromFlow(flowData);
+      currentTimeIdx = (currentTimeIdx + 1) % nT;
+      updateTimeUI(currentTimeIdx);
+      const pendingB = (currentTimeIdx + 1) % nT;
+      const cached = texCache.get(pendingB);
+      if (cached && cached.windTex) {
+        windTexB = cached.windTex;
+        waveTexB = cached.waveTex;
+        hsTexB   = cached.hsTex;
+        flowDataB = cached.flowData;
+      } else {
+        fetchIntoCache(pendingB);
+      }
+      prefetchAhead(currentTimeIdx);
+    }
+  }
+
+  const bTarget = windTexB ? 1.0 : 0.0;
+  const bBlend  = 1.0 - Math.exp(-dtSec / 0.08);
+  bAlphaSmoothed += (bTarget - bAlphaSmoothed) * bBlend;
+  const safeAlpha = texAlpha * bAlphaSmoothed;
+
+  const sBlend = 1.0 - Math.exp(-dtSec / 0.4);
+  for (const field of ['wind', 'wave', 'hs']) {
+    speedStatsDisplayed[field].lo    += (speedStats[field].lo    - speedStatsDisplayed[field].lo)    * sBlend;
+    speedStatsDisplayed[field].range += (speedStats[field].range - speedStatsDisplayed[field].range) * sBlend;
+  }
+
+  const isWaveMode  = activeField === 'wave';
+  const activeTexA  = (isWaveMode && waveTexA) ? waveTexA : windTexA;
+  const activeTexB  = (isWaveMode && waveTexB) ? waveTexB : (activeTexA);
+  const activeTexM1 = getCachedFieldTexture(currentTimeIdx - 1, isWaveMode) || activeTexA;
+  const activeTexP2 = getCachedFieldTexture(currentTimeIdx + 2, isWaveMode) || activeTexB || activeTexA;
+  const activeSpdX  = isWaveMode ? waveSpeedX : speedX;
+  const activeSpdY  = isWaveMode ? waveSpeedY : speedY;
+  const activeStats = isWaveMode ? speedStatsDisplayed.wave : speedStatsDisplayed.wind;
+  const simScale = dtScale * (1.0 - 0.65 * cameraMotionBlend);
+  const fadeFrame = Math.pow(FADE_AMOUNT, dtScale * (1.0 + 4.0 * cameraMotionBlend));
+  const dropRateFrame = 1.0 - Math.pow(1.0 - DROP_RATE, dtScale);
+
+  const next = 1 - curr;
+
+  // 1. UPDATE
+  gl.bindFramebuffer(gl.FRAMEBUFFER, particleFBO[next]);
+  gl.viewport(0, 0, PARTICLE_RES, PARTICLE_RES);
+  gl.useProgram(updateProg);
+  bindTex(0, particleTex[curr]); gl.uniform1i(uni(updateProg,'u_particles'), 0);
+  bindTex(1, activeTexM1);       gl.uniform1i(uni(updateProg,'u_wind_m1'),   1);
+  bindTex(2, activeTexA);        gl.uniform1i(uni(updateProg,'u_wind_0'),    2);
+  bindTex(3, activeTexB);        gl.uniform1i(uni(updateProg,'u_wind_p1'),   3);
+  bindTex(4, activeTexP2);       gl.uniform1i(uni(updateProg,'u_wind_p2'),   4);
+  gl.uniform1f(uni(updateProg,'u_alpha'),      safeAlpha);
+  randSeed   = (randSeed + RAND_SEED_INCREMENT) % RAND_SEED_MODULO;
+  frameCount = (frameCount + 1) & 0xFFFF;
+  gl.uniform1f(uni(updateProg,'u_rand_seed'),        randSeed);
+  gl.uniform1i(uni(updateProg,'u_frame'),            frameCount);
+  gl.uniform1f(uni(updateProg,'u_speed_decode'),     particleUseQuantized ? QUANTIZE_MAX_SPEED : 1.0);
+  gl.uniform1f(uni(updateProg,'u_speed_x'),   activeSpdX * simScale);
+  gl.uniform1f(uni(updateProg,'u_speed_y'),   activeSpdY * simScale);
+  gl.uniform1f(uni(updateProg,'u_drop_rate'),        dropRateFrame);
+  gl.uniform1f(uni(updateProg,'u_dt_scale'),         simScale);
+  gl.uniform1f(uni(updateProg,'u_normalize_vel'),     isWaveMode ? 1.0 : 0.0);
+  gl.uniform1f(uni(updateProg,'u_wave_speed_scale'),  WAVE_SPEED_SCALE);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // 2. DRAW LINES
+  if (clearTrailNext){
+    for (let i=0;i<2;i++){
+      gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[i]);
+      gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    clearTrailNext = false;
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, linesFBO);
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  gl.useProgram(drawProg);
+  bindTex(0, particleTex[curr]); gl.uniform1i(uni(drawProg,'u_particles_prev'), 0);
+  bindTex(1, particleTex[next]); gl.uniform1i(uni(drawProg,'u_particles_curr'), 1);
+  gl.uniform1f(uni(drawProg,'u_particle_res'), PARTICLE_RES);
+  gl.uniform1f(uni(drawProg,'u_speed_lo'),     activeStats.lo);
+  gl.uniform1f(uni(drawProg,'u_speed_range'),  activeStats.range);
+  gl.uniform1f(uni(drawProg,'u_speed_decode'), particleUseQuantized ? QUANTIZE_MAX_SPEED : 1.0);
+  gl.uniform1f(uni(drawProg,'u_is_wave_mode'), isWaveMode ? 1.0 : 0.0);
+  bindTex(2, hsTexA || windTexA); gl.uniform1i(uni(drawProg,'u_hs_tex'), 2);
+  gl.uniform1f(uni(drawProg,'u_hs_lo'),        speedStatsDisplayed.hs.lo);
+  gl.uniform1f(uni(drawProg,'u_hs_range'),     speedStatsDisplayed.hs.range);
+  gl.uniform2fv(uni(drawProg,'u_domain_min'),  domainMin);
+  gl.uniform2fv(uni(drawProg,'u_domain_span'), domainSpan);
+
+  const dpr = window.devicePixelRatio || 1;
+  const { worldSize, cx, cy } = getProjectionUniforms();
+  gl.uniform1f(uni(drawProg,'u_world_size'),   worldSize * dpr);
+  gl.uniform2f (uni(drawProg,'u_center_merc'), cx, cy);
+  gl.uniform2f (uni(drawProg,'u_canvas_size'), W, H);
+  gl.uniform1f(uni(drawProg,'u_line_width'),   LINE_WIDTH * dpr);
+
+  gl.bindVertexArray(drawVAO);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 9, PARTICLE_RES * PARTICLE_RES);
+  gl.disable(gl.BLEND);
+
+  // 3. COMPOSITE
+  gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO[next]);
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(compositeProg);
+  bindTex(0, trailTex[curr]); gl.uniform1i(uni(compositeProg,'u_trail'), 0);
+  bindTex(1, linesTex);       gl.uniform1i(uni(compositeProg,'u_lines'), 1);
+  gl.uniform1f(uni(compositeProg,'u_fade'), fadeFrame);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.bindTexture(gl.TEXTURE_2D, trailTex[next]);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+
+  // 4. DISPLAY
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(displayProg);
+  bindTex(0, trailTex[next]); gl.uniform1i(uni(displayProg,'u_trail'), 0);
+  gl.uniform2f(uni(displayProg,'u_texel'), 1 / Math.max(W, 1), 1 / Math.max(H, 1));
+  gl.uniform1f(uni(displayProg,'u_aspect'), W / Math.max(H, 1));
+  gl.uniform1f(uni(displayProg,'u_vignette_strength'), 0.18);
+  gl.uniform1f(uni(displayProg,'u_bloom_strength'),    0.42);
+  gl.bindVertexArray(quadVAO);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.disable(gl.BLEND);
+
+  curr = next;
+}
+
+// ─── Bootstrap ───────────────────────────────────────────────────────────────
+map.on('load', async () => {
+  hudLog('MapLibre map loaded');
+  resizeCanvas();
+  hudLog(`Canvas: ${W}x${H} px (CSS: ${window.innerWidth}x${window.innerHeight})`);
+  initParticleTextures();
+  initScreenTextures(W, H);
+  setupLegend();
+  updateLegendForField();
+  document.getElementById('btn-wind').addEventListener('click', () => setField('wind'));
+  document.getElementById('btn-wave').addEventListener('click', () => setField('wave'));
+  document.getElementById('btn-guided').addEventListener('click', () => setGuidedMode(!guidedMode));
+  setGuidedMode(false);
+  map.dragRotate.disable();
+  map.touchZoomRotate.disableRotation();
+  map.setPitch(0);
+  map.setBearing(0);
+  if (map.scrollZoom && map.scrollZoom.setWheelZoomRate)
+    map.scrollZoom.setWheelZoomRate(1 / 700);
+  if (map.scrollZoom && map.scrollZoom.setZoomRate)
+    map.scrollZoom.setZoomRate(1 / 140);
+
+  try {
+    await loadMesh();
+    hudLog(`Wind data ready — ${PARTICLE_RES * PARTICLE_RES} particles`);
+  } catch(e) {
+    hud.innerHTML = _logs.slice(-6).join('<br>') + '<br>⚠ Error loading flow: ' + e.message;
+    console.error(e);
+    return;
+  }
+
+  document.getElementById('time-slider').addEventListener('input', e => {
+    if (isPlaying) setPlaying(false);
+    switchTimestep(parseInt(e.target.value));
+  });
+  document.getElementById('btn-playpause').addEventListener('click', () => setPlaying(!isPlaying));
+  document.getElementById('btn-speed').addEventListener('click', () => {
+    const i = PLAYBACK_SPEEDS.indexOf(playbackSpeed);
+    setPlaybackSpeed(PLAYBACK_SPEEDS[(i + 1) % PLAYBACK_SPEEDS.length]);
+  });
+  setPlaybackSpeed(1);
+
+  const markClear = () => { lastUserInteractMs = performance.now(); };
+  map.on('movestart',   markClear);
+  map.on('zoomstart',   markClear);
+  map.on('rotatestart', markClear);
+  map.on('pitchstart',  markClear);
+
+  map.on('mousemove', (e) => {
+    if (!flowData) return;
+    const isWave = activeField === 'wave' && flowData.u_wave;
+    const uArr = isWave ? flowData.u_wave : flowData.u;
+    const vArr = isWave ? flowData.v_wave : flowData.v;
+    const uv = sampleUV_IDW(e.lngLat.lng, e.lngLat.lat, 6, uArr, vArr);
+    if (uv) {
+      const sp = Math.hypot(uv.u, uv.v);
+      if (isWave) {
+        const wPrec = sp < 1 ? sp.toFixed(3) : sp.toFixed(1);
+        hud.innerHTML = `<strong>${wPrec} W/m</strong><br>
+          <span style="font-size:11px;opacity:0.8;">Wave energy transport — Lon: ${e.lngLat.lng.toFixed(3)} Lat: ${e.lngLat.lat.toFixed(3)}</span>`;
+      } else {
+        const kt = sp * 1.94384;
+        hud.innerHTML = `<strong>${sp.toFixed(1)} m/s</strong> (${kt.toFixed(1)} kt)<br>
+          <span style="font-size:11px;opacity:0.8;">Wind — Lon: ${e.lngLat.lng.toFixed(3)} Lat: ${e.lngLat.lat.toFixed(3)}</span>`;
+      }
+    } else {
+      hud.textContent = 'Outside data coverage';
+    }
+  });
+
+  lastFrameMs = performance.now();
+  lastUserInteractMs = lastFrameMs;
+  map.on('zoom', () => { _lastLodCheckMs = 0; });
+  requestAnimationFrame(render);
+  hudLog('Render loop started');
+});
+</script>
+</body>
+</html>
