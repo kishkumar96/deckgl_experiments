@@ -7,6 +7,11 @@ __pycache__/
 *.so
 
 # Distribution / packaging
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
 .Python
 build/
 develop-eggs/
@@ -74,6 +79,19 @@ docs/_build/
 # PyBuilder
 .pybuilder/
 target/
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
 
 # Jupyter Notebook
 .ipynb_checkpoints
@@ -216,3 +234,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Data files (uncomment if you want to ignore generated data)
+# *.json
+# *.nc
+# *.zarr
+
+# Logs
+*.log
+
+# Environment variables
+.env
+.env.local
+
+# System Files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp

@@ -1,0 +1,82 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>SWAN Debug - Loading Test</title>
+</head>
+<body style="background:#000; color:#0f0; font-family:monospace; padding:20px;">
+  <h2>SWAN Zarr Loading Test</h2>
+  <div id="log"></div>
+  <script src="lib/zarr.umd.js"></script>
+  <script>
+    const log = document.getElementById('log');
+    function addLog(msg) {
+      console.log(msg);
+      log.innerHTML += msg + '<br>';
+    }
+
+    async function testLoad() {
+      try {
+        addLog('1. Starting test...');
+        
+        addLog('2. Creating HTTPStore...');
+        const storeUrl = new URL('./swan_forecast.zarr', window.location.href).href;
+        addLog('   Store URL: ' + storeUrl);
+        const store = new zarr.HTTPStore(storeUrl);
+        
+        addLog('3. Opening root group...');
+        const root = await zarr.openGroup(store, '', 'r');
+        addLog('   ✓ Root opened');
+        
+        addLog('4. Reading attributes...');
+        const attrs = await root.attrs.asObject();
+        addLog('   ✓ Attributes loaded');
+        addLog('   Times: ' + attrs.times.length + ' timesteps');
+        addLog('   First: ' + attrs.times[0]);
+        addLog('   Last: ' + attrs.times[attrs.times.length - 1]);
+        
+        addLog('5. Opening arrays...');
+        const lonArr = await zarr.openArray({ store, path: 'lon', mode: 'r' });
+        addLog('   ✓ lon array opened');
+        
+        addLog('6. Reading lon data...');
+        const lonSlice = await lonArr.get(null);
+        addLog('   ✓ lon loaded: ' + lonSlice.data.length + ' nodes');
+        
+        addLog('7. Opening lat array...');
+        const latArr = await zarr.openArray({ store, path: 'lat', mode: 'r' });
+        addLog('   ✓ lat array opened');
+        
+        addLog('8. Reading lat data...');
+        const latSlice = await latArr.get(null);
+        addLog('   ✓ lat loaded: ' + latSlice.data.length + ' nodes');
+        
+        addLog('9. Opening u/v arrays...');
+        const uArr = await zarr.openArray({ store, path: 'u', mode: 'r' });
+        const vArr = await zarr.openArray({ store, path: 'v', mode: 'r' });
+        addLog('   ✓ u/v arrays opened');
+        
+        addLog('10. Reading timestep 0...');
+        const u0 = await uArr.get([0, null]);
+        const v0 = await vArr.get([0, null]);
+        addLog('   ✓ Timestep 0 loaded');
+        addLog('   u data: ' + u0.data.length + ' values');
+        addLog('   v data: ' + v0.data.length + ' values');
+        
+        addLog('');
+        addLog('✓✓✓ ALL TESTS PASSED ✓✓✓');
+        addLog('');
+        addLog('Zarr store is working correctly!');
+        addLog('The issue might be with rendering the large mesh.');
+        
+      } catch(e) {
+        addLog('');
+        addLog('❌ ERROR: ' + e.message);
+        addLog('Stack: ' + e.stack);
+      }
+    }
+    
+    testLoad();
+  </script>
+</body>
+</html>
